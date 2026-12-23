@@ -1,6 +1,8 @@
 """Tests for the session files written by ``utils/session_manager.py``."""
 
+import errno
 import json
+import os
 from datetime import datetime, timedelta
 
 import pytest
@@ -260,8 +262,9 @@ def test_looking_for_a_session_creates_no_folder(store):
         b'[{"role": "user", "content": "The lantern is humming."}]',
         b"null",
         b'{"messages": null, "note": "kept"}',
+        b"[" * 200_000,
     ],
-    ids=["cut-off", "empty", "not-utf-8", "list", "null", "messages-null"],
+    ids=["cut-off", "empty", "not-utf-8", "list", "null", "messages-null", "too-deep"],
 )
 def test_damaged_conversation_is_kept_when_the_next_save_replaces_it(store, damaged):
     SessionManager.create_session("ada", "s1")
@@ -272,6 +275,61 @@ def test_damaged_conversation_is_kept_when_the_next_save_replaces_it(store, dama
 
     assert SessionManager.load_conversations("ada", "s1") == FIRST
     assert damaged in [(store / name).read_bytes() for name in files_in(store)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError(errno.EIO, "Input/output error"),
+        OSError(errno.EMFILE, "Too many open files"),
+        PermissionError(errno.EACCES, "Permission denied"),
+        MemoryError(),
+    ],
+    ids=["disk-error", "too-many-files", "permission", "memory"],
+)
+def test_healthy_conversation_survives_a_passing_read_error(store, monkeypatch, error):
+    SessionManager.save_conversations("ada", "s1", FIRST)
+
+    def failing_open(*args, **kwargs):
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session_manager, "open", failing_open, raising=False)
+        with pytest.raises(type(error)):
+            SessionManager.load_conversations("ada", "s1")
+
+    assert files_in(store) == ["ada/s1_conversations.json"]
+    assert SessionManager.load_conversations("ada", "s1") == FIRST
+
+
+def test_damaged_conversation_that_cannot_be_renamed_is_an_error(store, monkeypatch):
+    # An empty result here would let the next save replace the only copy.
+    SessionManager.create_session("ada", "s1")
+    path = store / "ada" / "s1_conversations.json"
+    path.write_text("{")
+
+    def failing_replace(*args):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    with pytest.raises(OSError, match="Input/output error"):
+        SessionManager.load_conversations("ada", "s1")
+
+    assert path.read_text() == "{"
+
+
+def test_damaged_conversation_already_renamed_by_another_load_counts_as_empty(store, monkeypatch):
+    SessionManager.create_session("ada", "s1")
+    path = store / "ada" / "s1_conversations.json"
+    path.write_text("{")
+    real_replace = os.replace
+
+    def second_to_rename(source, target):
+        real_replace(source, store / "renamed by the other load")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", second_to_rename)
+    assert SessionManager.load_conversations("ada", "s1") == {"messages": []}
 
 
 def test_conversation_without_messages_loads_with_an_empty_list(store):

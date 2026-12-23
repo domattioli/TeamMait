@@ -64,13 +64,13 @@ class SessionManager:
 
     @staticmethod
     def _set_aside(path: Path) -> None:
-        """Rename a file that cannot be read, so the next save does not replace the only copy."""
+        """Rename a damaged file, so the next save does not replace the only copy."""
         kept_path = path.with_name(f"{path.name}.{uuid4().hex}.unreadable")
         try:
             os.replace(path, kept_path)
-            logger.error(f"Kept the unreadable file as {kept_path}")
-        except OSError as e:
-            logger.error(f"Failed to set the unreadable file aside: {e}")
+        except FileNotFoundError:
+            return  # Another load of the same session renamed it first.
+        logger.error(f"Kept the damaged file as {kept_path}")
 
     @classmethod
     def create_session(cls, username: str, session_id: str) -> Dict:
@@ -152,12 +152,12 @@ class SessionManager:
     def load_conversations(cls, username: str, session_id: str) -> Dict[str, List]:
         """Load conversation history. The result always has a "messages" list.
 
-        A file that cannot be read is renamed, not lost, and counts as empty.
+        A missing file counts as empty. A file with damaged content is renamed, not
+        lost, and then counts as empty. Any other error, such as an OSError while
+        reading, is raised: the file may be healthy, so the caller must not go on
+        with an empty conversation and save it over the file.
         """
         conversations_path = cls._session_file(username, session_id, "conversations")
-
-        if not conversations_path.exists():
-            return {"messages": []}
 
         try:
             with open(conversations_path, "r") as f:
@@ -165,8 +165,10 @@ class SessionManager:
             cls._check_conversations(conversations)
             conversations.setdefault("messages", [])
             return conversations
-        except Exception as e:
-            logger.error(f"Failed to load conversations: {e}")
+        except FileNotFoundError:
+            return {"messages": []}
+        except (ValueError, RecursionError) as e:
+            logger.error(f"Damaged conversation file: {e}")
             cls._set_aside(conversations_path)
             return {"messages": []}
 
