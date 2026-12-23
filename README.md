@@ -102,18 +102,17 @@ teammait/
 {
   "full_conversation": [
     "Therapist: First utterance...",
-    "Client: Response...",
-    ...
+    "Client: Response..."
   ]
 }
 ```
 
-2. Optionally add metadata in `doc/RAG/supporting_documents/`, as `<session>_metadata.json`. Metadata of other sessions is ignored:
+2. Optionally add metadata in `doc/RAG/supporting_documents/`, as `<session>_metadata.json`. Metadata of other sessions is ignored, but every `.docx` file in this folder is used for every session:
 ```json
 {
-  "client_profile": { ... },
-  "therapist_profile": { ... },
-  "trauma_info": { ... }
+  "client_profile": { },
+  "therapist_profile": { },
+  "trauma_info": { }
 }
 ```
 

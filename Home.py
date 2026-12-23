@@ -315,12 +315,13 @@ def extract_text_from_docx(docx_path: str) -> str:
 
 
 def rag_file_state():
-    """Path, size and modification time of every file in doc/RAG."""
+    """The session under review, and path, size and time of every file in doc/RAG."""
     paths = glob.glob("doc/RAG/**/*.*", recursive=True)
-    return sorted((p, os.path.getsize(p), os.path.getmtime(p)) for p in paths)
+    return SESSION_ID, sorted((p, os.path.getsize(p), os.path.getmtime(p)) for p in paths)
 
 
-@st.cache_resource(show_spinner=False)
+# Only the latest state is cached: going back to an earlier one must update the store again.
+@st.cache_resource(show_spinner=False, max_entries=1)
 def load_rag_documents(file_state):
     """Load RAG documents from doc/RAG folder. Runs again when file_state changes."""
     _, collection = initialize_chroma()
