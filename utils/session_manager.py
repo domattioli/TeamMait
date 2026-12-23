@@ -126,8 +126,9 @@ class SessionManager:
                 age = datetime.now() - last_activity
                 
                 if age > timedelta(hours=cls.SESSION_TIMEOUT_HOURS):
-                    metadata["status"] = "timeout"
-                    cls.save_session_metadata(username, session_id, metadata)
+                    if metadata.get("status") == "active":
+                        metadata["status"] = "timeout"
+                        cls.save_session_metadata(username, session_id, metadata)
                     return None
                 
                 return metadata

@@ -1,9 +1,11 @@
 """Tests for the session files written by ``utils/session_manager.py``."""
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
+from utils import session_manager
 from utils.session_manager import SessionManager
 
 FIRST = {"messages": [{"role": "user", "content": "The lantern is humming."}]}
@@ -305,3 +307,73 @@ def test_damaged_metadata_means_no_session_and_is_left_alone(store, stored):
     assert SessionManager.update_session_activity("ada", "s1") is False
 
     assert path.read_text() == stored
+
+
+# ---------- Timeout ----------
+@pytest.fixture
+def clock(monkeypatch):
+    """Clock that stands still until a test moves ``clock.time``."""
+
+    class Clock(datetime):
+        time = datetime(2025, 3, 1, 12, 0)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.time
+
+    monkeypatch.setattr(session_manager, "datetime", Clock)
+    return Clock
+
+
+@pytest.mark.parametrize(
+    "passed, still_valid",
+    [
+        (timedelta(hours=24), True),
+        (timedelta(hours=24, microseconds=1), False),
+        (timedelta(hours=-1), True),  # The computer's clock was moved back.
+    ],
+)
+def test_session_lasts_24_hours_after_its_last_activity(store, clock, passed, still_valid):
+    SessionManager.create_session("ada", "s1")
+    clock.time += passed
+
+    assert SessionManager.session_exists("ada", "s1") is still_valid
+
+
+def test_activity_starts_the_24_hours_again(store, clock):
+    SessionManager.create_session("ada", "s1")
+
+    clock.time += timedelta(hours=20)
+    assert SessionManager.update_session_activity("ada", "s1") is True
+    clock.time += timedelta(hours=20)
+
+    assert SessionManager.session_exists("ada", "s1")
+
+
+def test_timed_out_session_is_marked_once_and_stays_over(store, clock):
+    SessionManager.create_session("ada", "s1")
+    SessionManager.save_conversations("ada", "s1", FIRST)
+    clock.time += timedelta(hours=25)
+    path = store / "ada" / "s1_metadata.json"
+
+    assert SessionManager.load_session_metadata("ada", "s1") is None
+    assert json.loads(path.read_text())["status"] == "timeout"
+
+    file_id = path.stat().st_ino, path.stat().st_mtime_ns
+    assert SessionManager.update_session_activity("ada", "s1") is False
+    assert SessionManager.session_exists("ada", "s1") is False
+    assert (path.stat().st_ino, path.stat().st_mtime_ns) == file_id
+    assert SessionManager.load_conversations("ada", "s1") == FIRST
+
+
+def test_completed_session_is_still_recorded_as_completed_a_day_later(store, clock):
+    metadata = SessionManager.create_session("ada", "s1")
+    SessionManager.save_session_metadata("ada", "s1", {**metadata, "status": "completed"})
+
+    assert SessionManager.session_exists("ada", "s1") is False
+    assert SessionManager.update_session_activity("ada", "s1") is False
+    clock.time += timedelta(hours=25)
+    assert SessionManager.load_session_metadata("ada", "s1") is None
+
+    stored = json.loads((store / "ada" / "s1_metadata.json").read_text())
+    assert stored["status"] == "completed"
