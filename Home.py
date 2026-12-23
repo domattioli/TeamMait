@@ -12,6 +12,7 @@ from urllib.parse import quote
 import os
 import sys
 import glob
+import logging
 
 # ---------- SQLite shim for Chroma ----------
 try:
@@ -393,7 +394,13 @@ def retrieve_context(query: str, n_results: int = 5) -> str:
             retrieved_parts.extend(docs)
         return "\n".join(retrieved_parts)
     except Exception:
-        return ""
+        # Say it to the clinician, and to the model so that the saved answer says it too.
+        logging.getLogger(__name__).exception("Transcript search failed")
+        st.warning("The transcript search failed. This answer is not based on the session transcript.")
+        return (
+            "[The transcript search failed, so no transcript lines are available. "
+            "Tell the user this, and do not cite or describe transcript content.]"
+        )
 
 
 # ---------- OpenAI Completion ----------
