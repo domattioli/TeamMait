@@ -121,3 +121,31 @@ def test_only_changed_documents_are_embedded_again(make_app, app_dir, fake_turns
     write_transcript(app_dir, fake_turns[:-1] + ["Client: The lantern went dark."])
     make_app().run()
     assert embedded == ["[Line 8] Client: The lantern went dark."]
+
+
+def test_switching_the_session_and_back_switches_the_store(make_app, app_dir, fake_turns):
+    """SESSION_ID is edited in Home.py while the server keeps running."""
+    other = app_dir / "doc" / "RAG" / "281_P10_conversation.json"
+    other.write_text(json.dumps({"full_conversation": ["Client: Another person."]}), encoding="utf-8")
+    home = app_dir / "Home.py"
+    original = home.read_text(encoding="utf-8")
+    at = make_app().run()
+
+    home.write_text(original.replace('"116_P8"', '"281_P10"'), encoding="utf-8")
+    at.run()
+    assert stored_documents() == {"ref_0": "[Line 1] Client: Another person."}
+
+    home.write_text(original, encoding="utf-8")
+    at.run()
+    assert len(stored_documents()) == len(fake_turns)
+    assert "Another person" not in stored_documents()["ref_0"]
+
+
+def test_file_added_and_removed_while_running_leaves_the_store(make_app, app_dir, fake_turns):
+    at = make_app().run()
+    write_metadata(app_dir, "116_P8", "glassblower")
+    at.run()
+    assert "supp_116_P8_metadata.json" in stored_documents()
+    (app_dir / "doc/RAG/supporting_documents/116_P8_metadata.json").unlink()
+    at.run()
+    assert len(stored_documents()) == len(fake_turns)
