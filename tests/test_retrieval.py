@@ -142,7 +142,7 @@ def test_other_documents_are_not_glued_to_a_transcript_line(
 
 
 def test_failed_search_is_reported_to_the_user_and_the_model(
-    make_app, fake_openai, monkeypatch
+    make_app, fake_openai, monkeypatch, caplog
 ):
     from chromadb.api.models.Collection import Collection
 
@@ -156,7 +156,11 @@ def test_failed_search_is_reported_to_the_user_and_the_model(
     assert [w.value for w in at.warning] == [
         "The transcript search failed. This answer is not based on the session transcript."
     ]
-    assert "no transcript lines are available" in session_context(fake_openai)
+    context = session_context(fake_openai)
+    assert "no transcript lines are available" in context
+    assert "do not cite" in context
+    # The server log is the only place that names the cause.
+    assert "hnsw segment reader: nothing found on disk" in caplog.text
 
 
 def test_store_with_fewer_documents_than_requested_returns_them_all(
