@@ -299,6 +299,16 @@ def test_damaged_conversation_is_kept_when_the_next_save_replaces_it(store, dama
     assert damaged in [(store / name).read_bytes() for name in files_in(store)]
 
 
+def test_every_damaged_conversation_is_kept(store):
+    SessionManager.create_session("ada", "s1")
+    for damaged in ("{ first", "{ second"):
+        (store / "ada" / "s1_conversations.json").write_text(damaged)
+        assert SessionManager.load_conversations("ada", "s1") == {"messages": []}
+
+    kept = [p.read_text() for p in (store / "ada").glob("s1_conversations.json.*")]
+    assert sorted(kept) == ["{ first", "{ second"]
+
+
 @pytest.mark.parametrize(
     "error",
     [
