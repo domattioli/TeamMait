@@ -36,7 +36,7 @@ def test_transcript_shown_by_the_app_is_tracked():
 
 @pytest.mark.parametrize("path", TRANSCRIPTS, ids=file_name)
 def test_every_turn_has_a_known_speaker_and_text(path):
-    # The sidebar shows any turn that does not start with "Client:" as the therapist's.
+    # The sidebar shows a turn that names neither speaker without a speaker label.
     turns = read_json(path)["full_conversation"]
     bad_lines = [
         n for n, turn in enumerate(turns, 1) if not re.match(r"(Therapist|Client): \S", turn)

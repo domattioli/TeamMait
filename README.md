@@ -64,6 +64,8 @@ streamlit run Home.py
 
 The app will open at `http://localhost:8501`
 
+The first start downloads the embedding model `all-MiniLM-L6-v2` from huggingface.co, so it needs internet access and takes longer.
+
 ## Project Structure
 
 ```
