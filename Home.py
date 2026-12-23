@@ -181,6 +181,8 @@ if st.session_state.get("is_demo_user") and "demo_api_key" not in st.session_sta
             help="Your key will only be used for this session and will not be saved."
         )
         if st.form_submit_button("Save API Key", type="primary"):
+            # A space or newline picked up while copying makes every request fail.
+            api_key_input = api_key_input.strip()
             if not api_key_input or not api_key_input.startswith("sk-"):
                 st.error("Please enter a valid OpenAI API key (starts with 'sk-').")
             else:
