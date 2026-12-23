@@ -47,6 +47,11 @@ def test_unreadable_secrets_file_shows_disabled_message(make_app, secrets_file, 
     assert "secrets could not be read" in capfd.readouterr().err
 
 
+def test_secrets_file_that_is_not_utf8_shows_disabled_message(make_app, secrets_file):
+    secrets_file.write_bytes('SECRETS_ROTATED = true\nNOTE = "caf\u00e9"\n'.encode("latin-1"))
+    assert_disabled(make_app(secrets=None).run())
+
+
 @pytest.mark.parametrize(
     "line",
     [
