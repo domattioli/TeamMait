@@ -7,7 +7,7 @@ import json
 import os
 import logging
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Dict, List, Optional
 from uuid import uuid4
 
@@ -15,17 +15,29 @@ logger = logging.getLogger(__name__)
 
 
 class SessionManager:
-    """Manages persistent session storage for chat sessions."""
+    """Manages persistent session storage for chat sessions.
+
+    Every method raises ValueError for a username or session id that would
+    point at another folder.
+    """
 
     STORAGE_DIR = Path("user_sessions")
     SESSION_TIMEOUT_HOURS = 24
 
     @classmethod
-    def _ensure_dir(cls, username: str) -> Path:
-        """Ensure user directory exists."""
-        user_dir = cls.STORAGE_DIR / username
-        user_dir.mkdir(parents=True, exist_ok=True)
-        return user_dir
+    def _session_file(cls, username: str, session_id: str, kind: str) -> Path:
+        """Path of one of a session's files, without creating anything."""
+        folders = username.replace(os.sep, "/").split("/")
+        filename = f"{session_id}_{kind}.json"
+        if (
+            any(folder in ("", ".", "..") for folder in folders)
+            or PurePath(username).drive
+            or PurePath(filename).name != filename
+        ):
+            raise ValueError(
+                f"Unusable username or session id: {username!r}, {session_id!r}"
+            )
+        return cls.STORAGE_DIR / username / filename
 
     @staticmethod
     def _write_json(path: Path, data: Dict) -> None:
@@ -56,9 +68,9 @@ class SessionManager:
             "status": "active",
         }
 
-        user_dir = cls._ensure_dir(username)
-        metadata_path = user_dir / f"{session_id}_metadata.json"
-        conversations_path = user_dir / f"{session_id}_conversations.json"
+        metadata_path = cls._session_file(username, session_id, "metadata")
+        conversations_path = cls._session_file(username, session_id, "conversations")
+        metadata_path.parent.mkdir(parents=True, exist_ok=True)
 
         created = []
         try:
@@ -82,8 +94,7 @@ class SessionManager:
     @classmethod
     def load_session_metadata(cls, username: str, session_id: str) -> Optional[Dict]:
         """Load session metadata."""
-        user_dir = cls._ensure_dir(username)
-        metadata_path = user_dir / f"{session_id}_metadata.json"
+        metadata_path = cls._session_file(username, session_id, "metadata")
 
         if not metadata_path.exists():
             return None
@@ -109,7 +120,7 @@ class SessionManager:
     @classmethod
     def save_session_metadata(cls, username: str, session_id: str, metadata: Dict) -> bool:
         """Save session metadata."""
-        metadata_path = cls.STORAGE_DIR / username / f"{session_id}_metadata.json"
+        metadata_path = cls._session_file(username, session_id, "metadata")
 
         try:
             cls._write_json(metadata_path, metadata)
@@ -121,8 +132,7 @@ class SessionManager:
     @classmethod
     def load_conversations(cls, username: str, session_id: str) -> Dict[str, List]:
         """Load conversation history."""
-        user_dir = cls._ensure_dir(username)
-        conversations_path = user_dir / f"{session_id}_conversations.json"
+        conversations_path = cls._session_file(username, session_id, "conversations")
 
         if not conversations_path.exists():
             return {"messages": []}
@@ -137,7 +147,7 @@ class SessionManager:
     @classmethod
     def save_conversations(cls, username: str, session_id: str, conversations: Dict) -> bool:
         """Save conversation history."""
-        conversations_path = cls.STORAGE_DIR / username / f"{session_id}_conversations.json"
+        conversations_path = cls._session_file(username, session_id, "conversations")
 
         try:
             cls._write_json(conversations_path, conversations)

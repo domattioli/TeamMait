@@ -13,7 +13,8 @@ SECOND = {"messages": [{"role": "user", "content": "The stairs are wet. " * 50}]
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     """Storage folder that does not exist yet, as on a first run."""
-    folder = tmp_path / "user_sessions"
+    folder = tmp_path / "srv" / "app" / "user_sessions"
+    folder.parent.mkdir(parents=True)
     monkeypatch.setattr(SessionManager, "STORAGE_DIR", folder)
     return folder
 
@@ -155,3 +156,87 @@ def test_failed_create_can_be_tried_again(store, monkeypatch):
     assert files_in(store) == []
     SessionManager.create_session("ada", "s1")
     assert SessionManager.session_exists("ada", "s1")
+
+
+# ---------- Names ----------
+CALLS = {
+    "create_session": (),
+    "load_session_metadata": (),
+    "save_session_metadata": ({"status": "active"},),
+    "load_conversations": (),
+    "save_conversations": (SECOND,),
+    "update_session_activity": (),
+    "session_exists": (),
+}
+
+
+@pytest.mark.parametrize(
+    "username, session_id",
+    [
+        ("../outside", "s1"),
+        ("../../x", "s1"),
+        ("..", "s1"),
+        ("ada/../bob", "s1"),
+        ("./bob", "s1"),
+        ("bob/", "s1"),
+        ("", "s1"),
+        (".", "s1"),
+        ("ada", "../bob/s1"),
+        ("ada", "../../s1"),
+    ],
+)
+def test_name_that_reaches_another_folder_is_refused(store, tmp_path, username, session_id):
+    SessionManager.create_session("ada", "own")
+    SessionManager.create_session("bob", "s1")
+    SessionManager.save_conversations("bob", "s1", FIRST)
+    before = sorted(tmp_path.rglob("*"))
+
+    for method, extra in CALLS.items():
+        with pytest.raises(ValueError, match="username or session id"):
+            getattr(SessionManager, method)(username, session_id, *extra)
+            pytest.fail(f"{method} accepted the name")
+
+    assert sorted(tmp_path.rglob("*")) == before
+    assert SessionManager.load_conversations("bob", "s1") == FIRST
+
+
+def test_absolute_names_are_refused(store, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    with pytest.raises(ValueError, match="username or session id"):
+        SessionManager.save_conversations(str(elsewhere), "s1", FIRST)
+    with pytest.raises(ValueError, match="username or session id"):
+        SessionManager.save_conversations("ada", str(elsewhere / "s1"), FIRST)
+
+    assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "username",
+    ["ada lovelace", "ada.lovelace", ".ada", "ada..l", "ada@example.org", "Zoë 灯塔", "clinic/ada"],
+)
+def test_ordinary_username_keeps_its_folder(store, username):
+    # Earlier versions stored a session exactly here, so it must still be found.
+    folder = store / username
+    folder.mkdir(parents=True)
+    (folder / "s1_conversations.json").write_text(json.dumps(FIRST))
+
+    assert SessionManager.load_conversations(username, "s1") == FIRST
+    assert SessionManager.save_conversations(username, "s1", SECOND)
+    SessionManager.create_session(username, "session 2.b")
+
+    assert files_in(folder) == [
+        "s1_conversations.json",
+        "session 2.b_conversations.json",
+        "session 2.b_metadata.json",
+    ]
+
+
+def test_looking_for_a_session_creates_no_folder(store):
+    assert SessionManager.load_session_metadata("ada", "s1") is None
+    assert SessionManager.load_conversations("ada", "s1") == {"messages": []}
+    assert SessionManager.update_session_activity("ada", "s1") is False
+    assert SessionManager.session_exists("ada", "s1") is False
+
+    assert not store.exists()
