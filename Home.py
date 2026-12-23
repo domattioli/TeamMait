@@ -396,17 +396,15 @@ def openai_complete(history, system_text, model_name="gpt-4o-mini", stream=True,
             messages.append({"role": m["role"], "content": m["content"]})
     
     if stream:
-        try:
-            resp = client.chat.completions.create(
-                model=model_name, messages=messages, stream=True, 
-                max_tokens=max_tokens, temperature=0.3
-            )
-            for chunk in resp:
-                delta = getattr(chunk.choices[0].delta, "content", None)
-                if delta:
-                    yield delta
-        except Exception as e:
-            yield f"\n[Error: {e}]"
+        # Errors go to the caller: yielded as text, they would be saved as an answer.
+        resp = client.chat.completions.create(
+            model=model_name, messages=messages, stream=True, 
+            max_tokens=max_tokens, temperature=0.3
+        )
+        for chunk in resp:
+            delta = getattr(chunk.choices[0].delta, "content", None)
+            if delta:
+                yield delta
     else:
         try:
             resp = client.chat.completions.create(
@@ -442,6 +440,7 @@ with st.sidebar:
     
     if st.button("Clear Chat", type="secondary"):
         st.session_state.messages = [st.session_state.messages[0]]  # Keep welcome message
+        st.session_state.message_buffer.clear()
         st.rerun()
     
     st.divider()
@@ -517,13 +516,20 @@ if prompt and prompt.strip():
     elif is_near_duplicate:
         st.info("You asked something very similar. Would you like to expand on that question?")
     else:
-        # Add user message
-        user_msg = {"role": "user", "content": prompt, "ts": now_ts()}
-        st.session_state.messages.append(user_msg)
+        # A question counts as asked only once it is answered, so one whose answer
+        # failed or was interrupted can be sent again.
+        st.session_state.message_buffer.clear()
         
-        with st.chat_message("user"):
-            st.caption(f"_{now_ts().split('T')[1][:5]}_")
-            st.markdown(prompt)
+        # Add user message, unless this repeats the unanswered question that is
+        # already last in the chat
+        last_msg = st.session_state.messages[-1]
+        if last_msg["role"] != "user" or last_msg["content"].strip() != prompt.strip():
+            user_msg = {"role": "user", "content": prompt, "ts": now_ts()}
+            st.session_state.messages.append(user_msg)
+            
+            with st.chat_message("user"):
+                st.caption(f"_{now_ts().split('T')[1][:5]}_")
+                st.markdown(prompt)
         
         # Generate response
         context = retrieve_context(prompt)
@@ -535,20 +541,32 @@ if prompt and prompt.strip():
             
             acc = ""
             first_chunk = True
-            for chunk in openai_complete(
-                history=st.session_state.messages,
-                system_text=system_prompt,
-                stream=True,
-            ):
-                if first_chunk:
-                    placeholder.empty()
-                    first_chunk = False
-                acc += chunk
-                placeholder.markdown(acc)
+            error = None
+            try:
+                for chunk in openai_complete(
+                    history=st.session_state.messages,
+                    system_text=system_prompt,
+                    stream=True,
+                ):
+                    if first_chunk:
+                        placeholder.empty()
+                        first_chunk = False
+                    acc += chunk
+                    placeholder.markdown(acc)
+            except Exception as e:
+                error = f"The answer failed and was not saved: {e}"
             
-            # Save response
-            st.session_state.messages.append({
-                "role": "assistant",
-                "content": acc.strip(),
-                "ts": now_ts(),
-            })
+            if not acc.strip():
+                placeholder.empty()
+                error = error or "No answer was received."
+            
+            if error:
+                st.error(f"{error}\n\nYou can send the question again.")
+            else:
+                # Save response
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": acc.strip(),
+                    "ts": now_ts(),
+                })
+                st.session_state.message_buffer.add_message(prompt)
