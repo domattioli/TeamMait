@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import stat
 from datetime import datetime, timedelta
 
 import pytest
@@ -92,6 +93,27 @@ def test_overlapping_saves_leave_one_whole_conversation(store):
     saved = (store / "ada" / "s1_conversations.json").read_text()
     assert json.loads(saved) == FIRST
     assert files_in(store) == ["ada/s1_conversations.json"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no such file permissions")
+@pytest.mark.parametrize("mode", [0o600, 0o660])
+def test_save_keeps_the_file_permissions_at_every_moment(store, mode):
+    SessionManager.create_session("ada", "s1")
+    path = store / "ada" / "s1_conversations.json"
+    path.chmod(mode)
+    while_saving = []
+
+    def look():
+        while_saving.extend(stat.S_IMODE(p.stat().st_mode) for p in path.parent.glob(".*.tmp"))
+
+    old_umask = os.umask(0o022)
+    try:
+        assert SessionManager.save_conversations("ada", "s1", DuringSave(FIRST, look))
+    finally:
+        os.umask(old_umask)
+
+    assert while_saving == [mode]
+    assert stat.S_IMODE(path.stat().st_mode) == mode
 
 
 def test_save_returns_false_when_the_storage_folder_cannot_be_made(store):

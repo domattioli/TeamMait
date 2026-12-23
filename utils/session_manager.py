@@ -6,6 +6,7 @@ Simplified version for the core TeamMait application.
 import json
 import os
 import logging
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path, PurePath
 from typing import Dict, List, Optional
@@ -47,6 +48,11 @@ class SessionManager:
         temp_path = path.with_name(f".{uuid4().hex}.tmp")
         try:
             with open(temp_path, "x") as f:
+                # Before any text is written, so nobody else can read it meanwhile.
+                try:
+                    shutil.copymode(path, temp_path)
+                except FileNotFoundError:
+                    pass  # First save: there are no permissions to keep.
                 json.dump(data, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
