@@ -367,7 +367,7 @@ def retrieve_context(query: str, n_results: int = 5) -> str:
         retrieved_parts = []
         for docs in results.get("documents", []):
             retrieved_parts.extend(docs)
-        return " ".join(retrieved_parts)
+        return "\n".join(retrieved_parts)
     except Exception:
         return ""
 
