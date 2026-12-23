@@ -3,6 +3,7 @@ Input Parser: Utility module for message buffer, help text, and intent detection
 """
 
 import logging
+import re
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,25 @@ class InputParser:
         "next one",
     }
 
+    # A question with one of these words is about the session, not a request to move on
+    SESSION_QUESTION_WORDS = re.compile(
+        r"\b(why|what|when|where|who|which|therapist|client|patient|he|she|they)\b"
+    )
+
+    @staticmethod
+    def _asks_about_session(sentence: str) -> bool:
+        """True for a question such as "why did the therapist move on", with or without a "?"."""
+        is_question = "?" in sentence or re.match(
+            r"\s*(why|how|what (do|does|did|is|was))\b", sentence
+        )
+        # "Why can't I move on?" is about the user, not about the session
+        about_user = re.search(r"\b(i|we)\b", sentence)
+        return bool(
+            is_question
+            and not about_user
+            and InputParser.SESSION_QUESTION_WORDS.search(sentence)
+        )
+
     @staticmethod
     def detect_navigation_intent(text: str) -> bool:
         """
@@ -60,20 +80,28 @@ class InputParser:
         Returns:
             True if navigation intent is detected, False otherwise
         """
-        cleaned_lower = text.strip().lower()
+        # Phones type curly apostrophes
+        cleaned_lower = " ".join(text.lower().replace("\u2019", "'").split())
+        # "ok, next" means "ok next"
+        cleaned_lower = cleaned_lower.replace(", next", " next")
+        
+        # Leave out questions about the session: they may contain a navigation phrase
+        sentences = re.findall(r"[^.!?]+[.!?]*", cleaned_lower)
+        cleaned_lower = "".join(s for s in sentences if not InputParser._asks_about_session(s))
+        # Split text into words for analysis
+        word_list = re.findall(r"[\w']+", cleaned_lower)
         
         # Special case: single word "next" or "skip"
-        if cleaned_lower in {"next", "skip"}:
+        if word_list in (["next"], ["skip"]):
             return True
         
         # First pass: Check high-confidence phrase list
         for phrase in InputParser.NAVIGATION_INTENT_PHRASES:
-            if phrase in cleaned_lower:
+            if re.search(rf"\b{re.escape(phrase)}\b", cleaned_lower):
                 return True
         
         # Second pass: keyword-based semantic detection
-        # Split text into words for analysis
-        words = set(cleaned_lower.split())
+        words = set(word_list)
         
         # Count how many navigation keywords are present
         keyword_matches = words & InputParser.NAVIGATION_INTENT_KEYWORDS
@@ -84,11 +112,12 @@ class InputParser:
             return False
         
         # Additional check: avoid triggering on "help" related queries
-        if "help" in cleaned_lower or "how" in cleaned_lower or "can" in cleaned_lower and "do" in cleaned_lower:
+        if words & {"help", "how"} or {"can", "do"} <= words:
             return False
         
         # Avoid triggering if user is clearly asking a question about observation
-        if "?" in cleaned_lower or "tell me" in cleaned_lower or "explain" in cleaned_lower:
+        # (in the full text, because questions about the session are gone from cleaned_lower)
+        if "?" in text or "tell me" in cleaned_lower or "explain" in words:
             return False
         
         return True
@@ -137,29 +166,33 @@ class MessageBuffer:
         """
         Add message to buffer.
 
+        A near-duplicate is not kept: the next message is compared with the last
+        one that was accepted.
+
         Returns: (is_new, is_near_duplicate)
         - is_new: False if exact duplicate
-        - is_near_duplicate: True if >90% similar to last message
+        - is_near_duplicate: True if >90% similar to last message and all numbers
+          are the same ("line 3" and "line 7" are different questions)
         """
+        import re
         from difflib import SequenceMatcher
         
         msg_hash = hash(message.strip())
-        is_near_duplicate = False
 
         if msg_hash == self.last_message_hash:
             logger.warning("Exact duplicate message detected")
             return False, False
 
         # Check for near-duplicates (>90% similarity)
-        if self.last_message:
+        if self.last_message and re.findall(r"\d+", self.last_message) == re.findall(r"\d+", message):
             similarity = SequenceMatcher(None, self.last_message.lower(), message.lower()).ratio()
             if similarity > 0.9:
                 logger.warning(f"Near-duplicate detected: {similarity:.1%} similar")
-                is_near_duplicate = True
+                return True, True
 
         self.last_message = message
         self.last_message_hash = msg_hash
-        return True, is_near_duplicate
+        return True, False
 
     def clear(self):
         """Clear buffer."""

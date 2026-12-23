@@ -4,6 +4,7 @@ Main chat interface for clinicians to review and discuss therapy session transcr
 """
 
 import streamlit as st
+import html
 import json
 import uuid
 from datetime import datetime
@@ -12,6 +13,7 @@ from urllib.parse import quote
 import os
 import sys
 import glob
+import logging
 
 # ---------- SQLite shim for Chroma ----------
 try:
@@ -48,13 +50,25 @@ st.set_page_config(
 # The credentials used by earlier deployments were exposed and have been revoked.
 # The app stays disabled until the deployment's secrets are replaced and
 # SECRETS_ROTATED = true is added to them (Streamlit Cloud: app Settings > Secrets).
-if not st.secrets.get("SECRETS_ROTATED", False):
+# Only the TOML value `true` and the quoted text "true" open the gate: a quoted "false" is
+# a non-empty string and would pass a plain truth test. Missing or unreadable secrets keep
+# the app disabled.
+try:
+    rotated = st.secrets.get("SECRETS_ROTATED", False)
+    secrets_rotated = rotated is True or rotated == "true"
+except Exception as e:
+    print(f"TeamMait is disabled: secrets could not be read: {e}", file=sys.stderr)
+    secrets_rotated = False
+
+if not secrets_rotated:
     st.error(
         "**TeamMait is disabled: its secrets have expired.**\n\n"
         "The API keys and login credentials for this deployment were revoked. "
-        "To re-enable the app, the app owner must open the app's Settings > Secrets, "
+        "To re-enable the app, the app owner must open the app's Settings > Secrets "
+        "(on your own computer: the file `.streamlit/secrets.toml`), "
         "replace `OPENAI_API_KEY` and every password under `[credentials] users` with new values, "
-        "and add the line `SECRETS_ROTATED = true`."
+        "and add the line `SECRETS_ROTATED = true` at the top, above `[credentials]`. "
+        "If that line is already there, check the app log for an error in the secrets file."
     )
     st.stop()
 
@@ -112,11 +126,17 @@ def load_valid_users():
     """Load valid users from Streamlit secrets"""
     try:
         users = st.secrets.get("credentials", {}).get("users", [])
-        if not users:
-            return []
-        return users
     except Exception:
-        return []
+        users = None
+    if isinstance(users, list) and all(isinstance(user, dict) for user in users):
+        return users
+    # Tell the app owner the expected shape, never the value: it may hold passwords.
+    print(
+        "Login is not possible: the users in the secrets are malformed. "
+        'Expected: [credentials] users = [{ username = "...", password = "..." }]',
+        file=sys.stderr,
+    )
+    return []
 
 
 def validate_login(username, password):
@@ -132,7 +152,8 @@ def validate_login(username, password):
     return False
 
 
-@st.dialog("Login", width="small")
+# Not dismissible: the page behind the dialog is empty, so closing it would leave no way to log in.
+@st.dialog("Login", width="small", dismissible=False)
 def get_user_details():
     st.markdown("### Welcome to TeamMait")
     st.markdown("Enter your credentials to continue, or use `demo`/`demo` for a demo.")
@@ -181,6 +202,8 @@ if st.session_state.get("is_demo_user") and "demo_api_key" not in st.session_sta
             help="Your key will only be used for this session and will not be saved."
         )
         if st.form_submit_button("Save API Key", type="primary"):
+            # A space or newline picked up while copying makes every request fail.
+            api_key_input = api_key_input.strip()
             if not api_key_input or not api_key_input.startswith("sk-"):
                 st.error("Please enter a valid OpenAI API key (starts with 'sk-').")
             else:
@@ -239,7 +262,7 @@ def build_system_prompt() -> str:
         "- Respond concisely, professionally, and only to what the user asked.\n"
         "- Use a natural, peer-like supervisory tone; avoid rigid sections or templates unless the user requests structure.\n"
         "- Treat each user message independently unless the user explicitly references earlier turns.\n"
-        "- If the user gives a dismissive acknowledgment (e.g., 'ok', 'thanks', 'got it'), briefly acknowledge and ask whether they want to continue or move on.\n"
+        "- If the user gives a dismissive acknowledgment (e.g., 'ok', 'thanks', 'got it'), briefly acknowledge and let the user decide what to do next.\n"
         "- If the user expresses confusion, provide a simpler, more direct explanation of your prior point.\n"
         "- Do not offer unsolicited elaboration or additional insights outside analytic tasks.\n"
         "- Do NOT ask if the user wants you to analyze or offer to analyze. Simply respond to their question or request directly.\n"
@@ -272,6 +295,10 @@ def build_system_prompt() -> str:
 
 
 # ---------- ChromaDB / RAG Setup ----------
+# The session under review: names its transcript and its metadata files.
+SESSION_ID = "116_P8"
+
+
 @st.cache_resource(show_spinner=False)
 def initialize_chroma():
     embed_model = "sentence-transformers/all-MiniLM-L6-v2"
@@ -319,7 +346,7 @@ def load_rag_documents():
     ids = []
     
     # Load reference conversation
-    ref_path = os.path.join(doc_folder, "116_P8_conversation.json")
+    ref_path = os.path.join(doc_folder, f"{SESSION_ID}_conversation.json")
     if os.path.exists(ref_path):
         with open(ref_path, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -332,7 +359,8 @@ def load_rag_documents():
     
     # Load supporting documents
     if os.path.exists(supporting_folder):
-        for json_path in glob.glob(os.path.join(supporting_folder, "*.json")):
+        # JSON files describe one session's client. Never index another session's.
+        for json_path in glob.glob(os.path.join(supporting_folder, f"{SESSION_ID}_*.json")):
             try:
                 with open(json_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
@@ -367,9 +395,15 @@ def retrieve_context(query: str, n_results: int = 5) -> str:
         retrieved_parts = []
         for docs in results.get("documents", []):
             retrieved_parts.extend(docs)
-        return " ".join(retrieved_parts)
+        return "\n".join(retrieved_parts)
     except Exception:
-        return ""
+        # Say it to the clinician, and to the model so that the saved answer says it too.
+        logging.getLogger(__name__).exception("Transcript search failed")
+        st.warning("The transcript search failed. This answer is not based on the session transcript.")
+        return (
+            "[The transcript search failed, so no transcript lines are available. "
+            "Tell the user this, and do not cite or describe transcript content.]"
+        )
 
 
 # ---------- OpenAI Completion ----------
@@ -386,17 +420,15 @@ def openai_complete(history, system_text, model_name="gpt-4o-mini", stream=True,
             messages.append({"role": m["role"], "content": m["content"]})
     
     if stream:
-        try:
-            resp = client.chat.completions.create(
-                model=model_name, messages=messages, stream=True, 
-                max_tokens=max_tokens, temperature=0.3
-            )
-            for chunk in resp:
-                delta = getattr(chunk.choices[0].delta, "content", None)
-                if delta:
-                    yield delta
-        except Exception as e:
-            yield f"\n[Error: {e}]"
+        # Errors go to the caller: yielded as text, they would be saved as an answer.
+        resp = client.chat.completions.create(
+            model=model_name, messages=messages, stream=True, 
+            max_tokens=max_tokens, temperature=0.3
+        )
+        for chunk in resp:
+            delta = getattr(chunk.choices[0].delta, "content", None)
+            if delta:
+                yield delta
     else:
         try:
             resp = client.chat.completions.create(
@@ -410,7 +442,7 @@ def openai_complete(history, system_text, model_name="gpt-4o-mini", stream=True,
 
 # ---------- Load Reference Conversation ----------
 def load_reference_conversation():
-    ref_path = "doc/RAG/116_P8_conversation.json"
+    ref_path = f"doc/RAG/{SESSION_ID}_conversation.json"
     if os.path.exists(ref_path):
         with open(ref_path, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -432,6 +464,7 @@ with st.sidebar:
     
     if st.button("Clear Chat", type="secondary"):
         st.session_state.messages = [st.session_state.messages[0]]  # Keep welcome message
+        st.session_state.message_buffer.clear()
         st.rerun()
     
     st.divider()
@@ -442,9 +475,11 @@ with st.sidebar:
         if ref_conversation:
             for i, turn in enumerate(ref_conversation):
                 line_num = i + 1
-                is_client = turn.strip().startswith("Client:")
-                speaker = "Client:" if is_client else "Therapist:"
-                content = turn.replace(f"{speaker} ", "", 1).strip()
+                text = turn.strip()
+                # A turn that names neither speaker is shown without a speaker label.
+                speaker = next((s for s in ("Client:", "Therapist:") if text.startswith(s)), "")
+                is_client = speaker == "Client:"
+                content = html.escape(text[len(speaker):].strip(), quote=False)
                 
                 if is_client:
                     st.markdown(f"""
@@ -507,13 +542,20 @@ if prompt and prompt.strip():
     elif is_near_duplicate:
         st.info("You asked something very similar. Would you like to expand on that question?")
     else:
-        # Add user message
-        user_msg = {"role": "user", "content": prompt, "ts": now_ts()}
-        st.session_state.messages.append(user_msg)
+        # A question counts as asked only once it is answered, so one whose answer
+        # failed or was interrupted can be sent again.
+        st.session_state.message_buffer.clear()
         
-        with st.chat_message("user"):
-            st.caption(f"_{now_ts().split('T')[1][:5]}_")
-            st.markdown(prompt)
+        # Add user message, unless this repeats the unanswered question that is
+        # already last in the chat
+        last_msg = st.session_state.messages[-1]
+        if last_msg["role"] != "user" or last_msg["content"].strip() != prompt.strip():
+            user_msg = {"role": "user", "content": prompt, "ts": now_ts()}
+            st.session_state.messages.append(user_msg)
+            
+            with st.chat_message("user"):
+                st.caption(f"_{now_ts().split('T')[1][:5]}_")
+                st.markdown(prompt)
         
         # Generate response
         context = retrieve_context(prompt)
@@ -525,20 +567,32 @@ if prompt and prompt.strip():
             
             acc = ""
             first_chunk = True
-            for chunk in openai_complete(
-                history=st.session_state.messages,
-                system_text=system_prompt,
-                stream=True,
-            ):
-                if first_chunk:
-                    placeholder.empty()
-                    first_chunk = False
-                acc += chunk
-                placeholder.markdown(acc)
+            error = None
+            try:
+                for chunk in openai_complete(
+                    history=st.session_state.messages,
+                    system_text=system_prompt,
+                    stream=True,
+                ):
+                    if first_chunk:
+                        placeholder.empty()
+                        first_chunk = False
+                    acc += chunk
+                    placeholder.markdown(acc)
+            except Exception as e:
+                error = f"The answer failed and was not saved: {e}"
             
-            # Save response
-            st.session_state.messages.append({
-                "role": "assistant",
-                "content": acc.strip(),
-                "ts": now_ts(),
-            })
+            if not acc.strip():
+                placeholder.empty()
+                error = error or "No answer was received."
+            
+            if error:
+                st.error(f"{error}\n\nYou can send the question again.")
+            else:
+                # Save response
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": acc.strip(),
+                    "ts": now_ts(),
+                })
+                st.session_state.message_buffer.add_message(prompt)

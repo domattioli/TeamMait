@@ -16,14 +16,15 @@ TeamMait is a peer-support assistant designed to help clinicians review and anal
 
 ### Prerequisites
 
-- Python 3.9+
+- Python 3.9 to 3.12, but not 3.9.7 (the pinned Streamlit excludes it, and the pinned NumPy has no ready-made package for 3.13)
 - OpenAI API key
 
 ### Installation
 
 ```bash
-# Clone or download the repository
-cd teammait
+# Clone the repository
+git clone https://github.com/domattioli/TeamMait.git
+cd TeamMait
 
 # Create virtual environment (recommended)
 python -m venv venv
@@ -35,9 +36,14 @@ pip install -r requirements.txt
 
 ### Configuration
 
-Create a `.streamlit/secrets.toml` file:
+The app stays disabled until its secrets contain `SECRETS_ROTATED = true`. Create a `.streamlit/secrets.toml` file:
 
 ```toml
+# Set this only when every key and password below is new. The values used by
+# earlier deployments were exposed and have been revoked.
+# Keep this line above [credentials] and do not put quotes around true.
+SECRETS_ROTATED = true
+
 OPENAI_API_KEY = "sk-your-api-key-here"
 
 # Optional: For multi-user deployment
@@ -48,7 +54,7 @@ users = [
 ]
 ```
 
-Or use demo mode with `demo`/`demo` credentials and provide your API key at runtime.
+For demo mode, the file needs only the `SECRETS_ROTATED = true` line. Log in with `demo`/`demo` and enter your own OpenAI API key when the app asks for it.
 
 ### Running
 
@@ -58,27 +64,24 @@ streamlit run Home.py
 
 The app will open at `http://localhost:8501`
 
+The first start downloads the embedding model `all-MiniLM-L6-v2` from huggingface.co, so it needs internet access and takes longer.
+
 ## Project Structure
 
 ```
-teammait/
+TeamMait/
 ├── Home.py                 # Main application (chat interface)
 ├── requirements.txt        # Python dependencies
 ├── utils/
 │   ├── __init__.py
-│   ├── session_manager.py  # Session persistence
+│   ├── session_manager.py  # Saves sessions to disk (the app does not use it yet)
 │   └── input_parser.py     # Message handling
 ├── doc/
 │   └── RAG/
 │       ├── 116_P8_conversation.json    # Sample transcript
 │       └── supporting_documents/
 │           └── 116_P8_metadata.json    # Client/therapist metadata
-├── archive/
-│   └── experiment_setup/   # Original research study files
-│       ├── README.md
-│       ├── MODULE_SUMMARY.md
-│       └── original_*.py
-└── logs/                   # Application logs
+└── logs/                   # Usage log of the original study (the app does not write here)
 ```
 
 ## Usage
@@ -95,29 +98,38 @@ teammait/
    - "What techniques did the therapist use for processing?"
    - "Were there missed opportunities for engagement?"
 
-## Adding New Transcripts
+Chats are not saved. A chat is lost when the browser session ends, for example when you reload the page.
 
-1. Create a JSON file in `doc/RAG/` with the structure:
+Both sample transcripts in `doc/RAG/` are simulated.
+
+## Using Another Transcript
+
+The app reviews one session. `SESSION_ID` in `Home.py` names it. To review another session:
+
+1. Stop the app.
+
+2. Create `doc/RAG/<session>_conversation.json` with this structure, and set `SESSION_ID` in `Home.py` to `<session>`:
 ```json
 {
   "full_conversation": [
     "Therapist: First utterance...",
-    "Client: Response...",
-    ...
+    "Client: Response..."
   ]
 }
 ```
 
-2. Optionally add metadata in `doc/RAG/supporting_documents/`:
+3. Optionally add metadata in `doc/RAG/supporting_documents/`, as `<session>_metadata.json`. Metadata of other sessions is ignored, but every `.docx` file in this folder is used for every session:
 ```json
 {
-  "client_profile": { ... },
-  "therapist_profile": { ... },
-  "trauma_info": { ... }
+  "client_profile": { },
+  "therapist_profile": { },
+  "trauma_info": { }
 }
 ```
 
-3. Delete `./rag_store/` to rebuild the vector database on next run
+4. Delete the `rag_store/` folder and start the app again. If you keep the folder, the sidebar shows the new transcript but the answers still use the old one.
+
+Git does not ignore these files. Do not commit or push a transcript that must stay private.
 
 ## Research Background
 
@@ -128,7 +140,7 @@ This project originated from a research study at Penn State investigating how AI
 - Session timing and analytics
 - Comprehensive data export
 
-The archived experiment setup is available in `archive/experiment_setup/` for reference.
+The code of that experiment is not part of the current version. It is in the Git history before 21 January 2026.
 
 **Original Research Team**:
 - Principal Investigator: Dominik Mattioli, Ph.D.
