@@ -272,6 +272,10 @@ def build_system_prompt() -> str:
 
 
 # ---------- ChromaDB / RAG Setup ----------
+# The session under review: names its transcript and its metadata files.
+SESSION_ID = "116_P8"
+
+
 @st.cache_resource(show_spinner=False)
 def initialize_chroma():
     embed_model = "sentence-transformers/all-MiniLM-L6-v2"
@@ -319,7 +323,7 @@ def load_rag_documents():
     ids = []
     
     # Load reference conversation
-    ref_path = os.path.join(doc_folder, "116_P8_conversation.json")
+    ref_path = os.path.join(doc_folder, f"{SESSION_ID}_conversation.json")
     if os.path.exists(ref_path):
         with open(ref_path, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -332,7 +336,8 @@ def load_rag_documents():
     
     # Load supporting documents
     if os.path.exists(supporting_folder):
-        for json_path in glob.glob(os.path.join(supporting_folder, "*.json")):
+        # JSON files describe one session's client. Never index another session's.
+        for json_path in glob.glob(os.path.join(supporting_folder, f"{SESSION_ID}_*.json")):
             try:
                 with open(json_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
@@ -410,7 +415,7 @@ def openai_complete(history, system_text, model_name="gpt-4o-mini", stream=True,
 
 # ---------- Load Reference Conversation ----------
 def load_reference_conversation():
-    ref_path = "doc/RAG/116_P8_conversation.json"
+    ref_path = f"doc/RAG/{SESSION_ID}_conversation.json"
     if os.path.exists(ref_path):
         with open(ref_path, "r", encoding="utf-8") as f:
             data = json.load(f)

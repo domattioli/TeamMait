@@ -97,7 +97,7 @@ teammait/
 
 ## Adding New Transcripts
 
-1. Create a JSON file in `doc/RAG/` with the structure:
+1. Create `doc/RAG/<session>_conversation.json` with the structure below, and set `SESSION_ID` in `Home.py` to `<session>`:
 ```json
 {
   "full_conversation": [
@@ -108,7 +108,7 @@ teammait/
 }
 ```
 
-2. Optionally add metadata in `doc/RAG/supporting_documents/`:
+2. Optionally add metadata in `doc/RAG/supporting_documents/`, as `<session>_metadata.json`. Metadata of other sessions is ignored:
 ```json
 {
   "client_profile": { ... },
