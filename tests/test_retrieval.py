@@ -324,3 +324,30 @@ def test_folder_that_cannot_be_listed_does_not_empty_the_store(make_app, app_dir
         patch.setattr(os, "listdir", too_many_open_files)
         at.run()
     assert stored_documents() == before
+
+
+@pytest.mark.parametrize("name", ["116_P8_metadata.json", "form.docx"])
+def test_dead_link_does_not_take_the_page_down(make_app, fake_openai, app_dir, fake_turns, name):
+    link = app_dir / "doc" / "RAG" / "supporting_documents" / name
+    link.symlink_to("moved-away")
+    at = make_app().run()
+    assert not at.exception
+    assert len(stored_documents()) == len(fake_turns)
+    ask(at, "What about the lantern?")
+    assert "lantern" in session_context(fake_openai)
+
+
+@pytest.mark.parametrize("same", ["size", "time"])
+def test_edit_that_keeps_the_size_or_the_time_of_a_file_is_noticed(
+    make_app, app_dir, fake_turns, same
+):
+    path = app_dir / "doc" / "RAG" / "116_P8_conversation.json"
+    at = make_app().run()
+    before = path.stat()
+    edited = "Client: Around ninety." if same == "time" else "Client: Around fifty."
+    write_transcript(app_dir, fake_turns[:3] + [edited] + fake_turns[4:])
+    time = before.st_mtime_ns if same == "time" else before.st_mtime_ns + 10**9
+    os.utime(path, ns=(time, time))
+    assert (path.stat().st_size == before.st_size) == (same == "size")
+    at.run()
+    assert stored_documents()["ref_3"] == f"[Line 4] {edited}"

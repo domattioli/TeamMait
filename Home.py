@@ -316,8 +316,14 @@ def extract_text_from_docx(docx_path: str) -> str:
 
 def rag_file_state():
     """The session under review, and path, size and time of every file in doc/RAG."""
-    paths = glob.glob("doc/RAG/**/*.*", recursive=True)
-    return SESSION_ID, sorted((p, os.path.getsize(p), os.path.getmtime(p)) for p in paths)
+    files = []
+    for path in sorted(glob.glob("doc/RAG/**/*.*", recursive=True)):
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue  # A dead link, or a file that was removed just now
+        files.append((path, info.st_size, info.st_mtime_ns))
+    return SESSION_ID, files
 
 
 @st.cache_resource(show_spinner=False)
