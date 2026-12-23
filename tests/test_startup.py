@@ -56,8 +56,10 @@ def test_configured_user_logs_in_and_is_not_a_demo_user(make_app, credentials):
 @pytest.mark.parametrize(
     "username, password", [("ada", "other"), ("ada", "PW"), ("cy", "pw"), ("demo", "pw")]
 )
-def test_wrong_credentials_are_refused(make_app, username, password):
+def test_wrong_credentials_are_refused(make_app, username, password, capfd):
     assert_refused(log_in(open_login(make_app, USERS_ARRAY), username, password))
+    # The secrets are fine, so the log must not blame them.
+    assert "malformed" not in capfd.readouterr().err
 
 
 def test_user_entry_without_password_cannot_log_in(make_app):
@@ -71,13 +73,21 @@ def test_user_entry_without_password_cannot_log_in(make_app):
 @pytest.mark.parametrize(
     "credentials",
     [
-        'credentials = "ada"',
-        '[credentials]\nusers = "ada"',
+        'credentials = "ada-7Q"',
+        '[credentials]\nusers = "ada-7Q"',
         "[credentials]\nusers = 5",
-        '[credentials]\nusers = ["ada", "pw"]',
-        '[credentials]\nusers = { username = "ada", password = "pw" }',
-        '[credentials.users]\nada = "pw"',
+        '[credentials]\nusers = ["ada-7Q", "pw-9Z"]',
+        '[credentials]\nusers = [["ada-7Q", "pw-9Z"]]',
+        '[credentials]\nusers = { username = "ada-7Q", password = "pw-9Z" }',
+        '[credentials.users]\nada-7Q = "pw-9Z"',
     ],
 )
-def test_malformed_users_are_refused_without_a_traceback(make_app, credentials):
-    assert_refused(log_in(open_login(make_app, credentials), "ada", "pw"))
+def test_malformed_users_are_refused_and_logged_without_their_values(
+    make_app, credentials, capfd
+):
+    assert_refused(log_in(open_login(make_app, credentials), "ada-7Q", "pw-9Z"))
+    log = capfd.readouterr().err
+    [line] = [line for line in log.splitlines() if "malformed" in line]
+    assert '[credentials] users = [{ username = "...", password = "..." }]' in line
+    assert "ada-7Q" not in log
+    assert "pw-9Z" not in log
