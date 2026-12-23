@@ -312,9 +312,15 @@ def extract_text_from_docx(docx_path: str) -> str:
         return f"[Error reading {os.path.basename(docx_path)}: {str(e)}]"
 
 
+def rag_file_state():
+    """Path, size and modification time of every file in doc/RAG."""
+    paths = glob.glob("doc/RAG/**/*.*", recursive=True)
+    return sorted((p, os.path.getsize(p), os.path.getmtime(p)) for p in paths)
+
+
 @st.cache_resource(show_spinner=False)
-def load_rag_documents():
-    """Load RAG documents from doc/RAG folder."""
+def load_rag_documents(file_state):
+    """Load RAG documents from doc/RAG folder. Runs again when file_state changes."""
     _, collection = initialize_chroma()
     doc_folder = "doc/RAG"
     supporting_folder = os.path.join(doc_folder, "supporting_documents")
@@ -353,15 +359,22 @@ def load_rag_documents():
                 documents.append(content)
                 ids.append(f"supp_{os.path.basename(docx_path)}")
     
-    # Seed collection if empty
-    if collection.count() == 0 and documents:
-        collection.add(documents=documents, ids=ids)
+    # Keep the stored documents equal to the files. Only new or changed ones are embedded.
+    wanted = dict(zip(ids, documents))
+    existing = collection.get(include=["documents"])
+    stored = dict(zip(existing["ids"], existing["documents"]))
+    stale = [doc_id for doc_id in stored if doc_id not in wanted]
+    changed = [doc_id for doc_id in wanted if stored.get(doc_id) != wanted[doc_id]]
+    if stale:
+        collection.delete(ids=stale)
+    if changed:
+        collection.upsert(ids=changed, documents=[wanted[doc_id] for doc_id in changed])
     
     return documents
 
 
 # Load RAG docs
-rag_documents = load_rag_documents()
+rag_documents = load_rag_documents(rag_file_state())
 
 
 def retrieve_context(query: str, n_results: int = 5) -> str:

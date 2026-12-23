@@ -117,7 +117,7 @@ teammait/
 }
 ```
 
-3. Delete `./rag_store/` to rebuild the vector database on next run
+3. Reload the app. The vector database in `./rag_store/` follows the files: added, changed and removed documents are picked up on the next page load
 
 ## Research Background
 
