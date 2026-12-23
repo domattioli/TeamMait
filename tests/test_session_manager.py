@@ -240,3 +240,68 @@ def test_looking_for_a_session_creates_no_folder(store):
     assert SessionManager.session_exists("ada", "s1") is False
 
     assert not store.exists()
+
+
+# ---------- Damaged or odd files ----------
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        b'{"messages": [{"role": "user", "content": "The lant',
+        b"",
+        b'{"messages": [{"role": "user", "content": "\xff\xfe"}]}',
+        b'[{"role": "user", "content": "The lantern is humming."}]',
+        b"null",
+        b'{"messages": null, "note": "kept"}',
+    ],
+    ids=["cut-off", "empty", "not-utf-8", "list", "null", "messages-null"],
+)
+def test_damaged_conversation_is_kept_when_the_next_save_replaces_it(store, damaged):
+    SessionManager.create_session("ada", "s1")
+    (store / "ada" / "s1_conversations.json").write_bytes(damaged)
+
+    assert SessionManager.load_conversations("ada", "s1") == {"messages": []}
+    assert SessionManager.save_conversations("ada", "s1", FIRST)
+
+    assert SessionManager.load_conversations("ada", "s1") == FIRST
+    assert damaged in [(store / name).read_bytes() for name in files_in(store)]
+
+
+def test_conversation_without_messages_loads_with_an_empty_list(store):
+    SessionManager.create_session("ada", "s1")
+    (store / "ada" / "s1_conversations.json").write_text('{"note": "kept"}')
+
+    assert SessionManager.load_conversations("ada", "s1") == {"note": "kept", "messages": []}
+
+
+@pytest.mark.parametrize("not_a_conversation", [[{"role": "user"}], None, {"messages": None}])
+def test_save_refuses_what_load_could_not_return(store, not_a_conversation):
+    SessionManager.save_conversations("ada", "s1", FIRST)
+
+    assert SessionManager.save_conversations("ada", "s1", not_a_conversation) is False
+
+    assert SessionManager.load_conversations("ada", "s1") == FIRST
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "",
+        "[]",
+        "null",
+        '{"status": "active"}',
+        '{"status": "active", "last_activity": "yesterday"}',
+        '{"status": "active", "last_activity": 5}',
+        '{"status": "active", "last_activity": "2999-01-01T00:00:00+00:00"}',
+    ],
+    ids=["empty", "list", "null", "no-timestamp", "bad-timestamp", "number", "with-timezone"],
+)
+def test_damaged_metadata_means_no_session_and_is_left_alone(store, stored):
+    SessionManager.create_session("ada", "s1")
+    path = store / "ada" / "s1_metadata.json"
+    path.write_text(stored)
+
+    assert SessionManager.load_session_metadata("ada", "s1") is None
+    assert SessionManager.session_exists("ada", "s1") is False
+    assert SessionManager.update_session_activity("ada", "s1") is False
+
+    assert path.read_text() == stored

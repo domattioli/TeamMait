@@ -54,6 +54,24 @@ class SessionManager:
         finally:
             temp_path.unlink(missing_ok=True)
 
+    @staticmethod
+    def _check_conversations(conversations: Dict) -> None:
+        """Raise ValueError unless this is a dict whose "messages", if any, is a list."""
+        if not isinstance(conversations, dict) or not isinstance(
+            conversations.get("messages", []), (list, tuple)
+        ):
+            raise ValueError('conversations must be a dict with a list in "messages"')
+
+    @staticmethod
+    def _set_aside(path: Path) -> None:
+        """Rename a file that cannot be read, so the next save does not replace the only copy."""
+        kept_path = path.with_name(f"{path.name}.{uuid4().hex}.unreadable")
+        try:
+            os.replace(path, kept_path)
+            logger.error(f"Kept the unreadable file as {kept_path}")
+        except OSError as e:
+            logger.error(f"Failed to set the unreadable file aside: {e}")
+
     @classmethod
     def create_session(cls, username: str, session_id: str) -> Dict:
         """Create and initialize a new session.
@@ -131,7 +149,10 @@ class SessionManager:
 
     @classmethod
     def load_conversations(cls, username: str, session_id: str) -> Dict[str, List]:
-        """Load conversation history."""
+        """Load conversation history. The result always has a "messages" list.
+
+        A file that cannot be read is renamed, not lost, and counts as empty.
+        """
         conversations_path = cls._session_file(username, session_id, "conversations")
 
         if not conversations_path.exists():
@@ -139,9 +160,13 @@ class SessionManager:
 
         try:
             with open(conversations_path, "r") as f:
-                return json.load(f)
+                conversations = json.load(f)
+            cls._check_conversations(conversations)
+            conversations.setdefault("messages", [])
+            return conversations
         except Exception as e:
             logger.error(f"Failed to load conversations: {e}")
+            cls._set_aside(conversations_path)
             return {"messages": []}
 
     @classmethod
@@ -150,6 +175,7 @@ class SessionManager:
         conversations_path = cls._session_file(username, session_id, "conversations")
 
         try:
+            cls._check_conversations(conversations)
             cls._write_json(conversations_path, conversations)
             return True
         except Exception as e:
