@@ -109,6 +109,12 @@ def test_text_in_any_language_survives_and_is_stored_as_ascii(store):
     assert (store / "ada" / "s1_conversations.json").read_bytes().isascii()
 
 
+def test_messages_in_a_tuple_are_saved_as_a_list(store):
+    assert SessionManager.save_conversations("ada", "s1", {"messages": tuple(FIRST["messages"])})
+
+    assert SessionManager.load_conversations("ada", "s1") == FIRST
+
+
 # ---------- Creating ----------
 def test_new_session_starts_active_and_empty(store):
     metadata = SessionManager.create_session("ada", "s1")
