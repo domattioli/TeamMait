@@ -430,6 +430,7 @@ with st.sidebar:
     
     if st.button("Clear Chat", type="secondary"):
         st.session_state.messages = [st.session_state.messages[0]]  # Keep welcome message
+        st.session_state.message_buffer.clear()
         st.rerun()
     
     st.divider()

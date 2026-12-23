@@ -123,6 +123,17 @@ def test_answered_question_is_refused_when_repeated(make_app, fake_openai):
     assert turns(at) == [("user", QUESTION), ("assistant", ANSWER)]
 
 
+def test_clear_chat_allows_the_same_question_again(make_app, fake_openai):
+    at = make_app().run()
+    ask(at, QUESTION)
+    next(b for b in at.button if b.label == "Clear Chat").click().run()
+    assert turns(at) == []
+
+    ask(at, QUESTION)
+    assert not at.warning
+    assert turns(at) == [("user", QUESTION), ("assistant", ANSWER)]
+
+
 def test_each_request_has_system_prompt_first_then_the_chat_in_order(make_app, fake_openai):
     at = make_app().run()
     ask(at, QUESTION)
