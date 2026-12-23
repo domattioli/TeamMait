@@ -50,10 +50,12 @@ st.set_page_config(
 # The credentials used by earlier deployments were exposed and have been revoked.
 # The app stays disabled until the deployment's secrets are replaced and
 # SECRETS_ROTATED = true is added to them (Streamlit Cloud: app Settings > Secrets).
-# Only the TOML value `true` opens the gate: a quoted "false" is a non-empty string
-# and would pass a plain truth test. Missing or unreadable secrets keep the app disabled.
+# Only the TOML value `true` and the quoted text "true" open the gate: a quoted "false" is
+# a non-empty string and would pass a plain truth test. Missing or unreadable secrets keep
+# the app disabled.
 try:
-    secrets_rotated = st.secrets.get("SECRETS_ROTATED", False) is True
+    rotated = st.secrets.get("SECRETS_ROTATED", False)
+    secrets_rotated = rotated is True or rotated == "true"
 except Exception as e:
     print(f"TeamMait is disabled: secrets could not be read: {e}", file=sys.stderr)
     secrets_rotated = False
@@ -65,7 +67,7 @@ if not secrets_rotated:
         "To re-enable the app, the app owner must open the app's Settings > Secrets "
         "(on your own computer: the file `.streamlit/secrets.toml`), "
         "replace `OPENAI_API_KEY` and every password under `[credentials] users` with new values, "
-        "and add the line `SECRETS_ROTATED = true` at the top, above `[credentials]` and without quotes. "
+        "and add the line `SECRETS_ROTATED = true` at the top, above `[credentials]`. "
         "If that line is already there, check the app log for an error in the secrets file."
     )
     st.stop()

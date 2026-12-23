@@ -59,11 +59,12 @@ def test_secrets_file_that_is_not_utf8_shows_disabled_message(make_app, secrets_
         "SECRETS_ROTATED = false",
         'SECRETS_ROTATED = "false"',
         'SECRETS_ROTATED = "no"',
-        'SECRETS_ROTATED = "true"',
+        'SECRETS_ROTATED = ""',
+        'SECRETS_ROTATED = "not true"',
         "SECRETS_ROTATED = 1",
     ],
 )
-def test_only_toml_true_opens_the_gate(make_app, line):
+def test_every_other_value_keeps_the_gate_closed(make_app, line):
     secrets = toml.loads(line + '\nOPENAI_API_KEY = "sk-old"\n')
     assert_disabled(make_app(secrets=secrets).run())
 
@@ -79,8 +80,9 @@ def test_disabled_message_says_where_the_line_goes(make_app):
     assert "above `[credentials]`" in at.error[0].value
 
 
-def test_toml_true_opens_the_gate(make_app, secrets_file):
-    secrets_file.write_text("SECRETS_ROTATED = true\n", encoding="utf-8")
+@pytest.mark.parametrize("value", ["true", '"true"'])
+def test_true_with_or_without_quotes_opens_the_gate(make_app, secrets_file, value):
+    secrets_file.write_text(f"SECRETS_ROTATED = {value}\n", encoding="utf-8")
     at = make_app(secrets=None).run()
     assert not at.exception
     assert not at.error
