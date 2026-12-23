@@ -122,9 +122,8 @@ def load_valid_users():
     """Load valid users from Streamlit secrets"""
     try:
         users = st.secrets.get("credentials", {}).get("users", [])
-        if not users:
-            return []
-        return users
+        # A wrongly written entry must not break login for everyone else.
+        return [user for user in users if isinstance(user, dict)]
     except Exception:
         return []
 
