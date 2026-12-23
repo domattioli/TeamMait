@@ -100,6 +100,8 @@ TeamMait/
 
 Chats are not saved. A chat is lost when the browser session ends, for example when you reload the page.
 
+Both sample transcripts in `doc/RAG/` are simulated.
+
 ## Using Another Transcript
 
 The app reviews one session. `SESSION_ID` in `Home.py` names it. To review another session:
