@@ -13,6 +13,7 @@ import os
 import sys
 import threading
 import glob
+import logging
 
 # ---------- SQLite shim for Chroma ----------
 try:
@@ -325,56 +326,84 @@ def rag_sync():
     return {"lock": threading.Lock(), "state": None}
 
 
+def read_rag_json(path):
+    """The object in a JSON file, or None if the file cannot be read or holds something else."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def load_rag_documents():
-    """Bring the document store in line with the doc/RAG folder."""
+    """Bring the document store in line with the doc/RAG folder. False if a file was unreadable."""
     _, collection = initialize_chroma()
     doc_folder = "doc/RAG"
     supporting_folder = os.path.join(doc_folder, "supporting_documents")
     
     documents = []
     ids = []
+    unreadable = []
     
     # Load reference conversation
     ref_path = os.path.join(doc_folder, f"{SESSION_ID}_conversation.json")
-    if os.path.exists(ref_path):
-        with open(ref_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict) and "full_conversation" in data:
-                for i, turn in enumerate(data["full_conversation"]):
-                    line_num = i + 1
-                    numbered_turn = f"[Line {line_num}] {turn}"
-                    documents.append(numbered_turn)
-                    ids.append(f"ref_{i}")
+    turns = (read_rag_json(ref_path) or {}).get("full_conversation")
+    if isinstance(turns, list):
+        for i, turn in enumerate(turns):
+            line_num = i + 1
+            numbered_turn = f"[Line {line_num}] {turn}"
+            documents.append(numbered_turn)
+            ids.append(f"ref_{i}")
+    else:
+        unreadable.append(ref_path)
     
     # Load supporting documents
     if os.path.exists(supporting_folder):
-        # JSON files describe one session's client. Never index another session's.
-        for json_path in glob.glob(os.path.join(supporting_folder, f"{SESSION_ID}_*.json")):
-            try:
-                with open(json_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    if isinstance(data, dict):
-                        documents.append(str(data))
-                        ids.append(f"supp_{os.path.basename(json_path)}")
-            except Exception:
-                pass
-        
-        for docx_path in glob.glob(os.path.join(supporting_folder, "*.docx")):
-            content = extract_text_from_docx(docx_path)
-            if content and not content.startswith("[Error"):
+        # Not glob: it reports a folder that cannot be listed as empty.
+        names = [name for name in sorted(os.listdir(supporting_folder)) if name[0] != "."]
+        for name in names:
+            path = os.path.join(supporting_folder, name)
+            # JSON files describe one session's client. Never index another session's.
+            if name.startswith(f"{SESSION_ID}_") and name.endswith(".json"):
+                data = read_rag_json(path)
+                content = None if data is None else str(data)
+            elif name.endswith(".docx"):
+                content = extract_text_from_docx(path)
+                if content.startswith("[Error"):
+                    content = None
+            else:
+                continue
+            if content is None:
+                unreadable.append(path)
+            elif content:
                 documents.append(content)
-                ids.append(f"supp_{os.path.basename(docx_path)}")
+                ids.append(f"supp_{name}")
+    
+    # A file that is there but unreadable keeps its stored copy, unless that copy is
+    # the transcript of another session.
+    unreadable = [os.path.basename(path) for path in unreadable if os.path.exists(path)]
+    for name in unreadable:
+        logging.getLogger(__name__).warning("Could not read %s. Trying again on the next page load.", name)
+    stored_session = (collection.metadata or {}).get("session")
+    keep_turns = os.path.basename(ref_path) in unreadable and stored_session == SESSION_ID
+    
+    def is_kept(doc_id):
+        return doc_id[len("supp_"):] in unreadable or (keep_turns and doc_id.startswith("ref_"))
     
     # Keep the stored documents equal to the files. Only new or changed ones are embedded.
     wanted = dict(zip(ids, documents))
     existing = collection.get(include=["documents"])
     stored = dict(zip(existing["ids"], existing["documents"]))
-    stale = [doc_id for doc_id in stored if doc_id not in wanted]
+    stale = [doc_id for doc_id in stored if doc_id not in wanted and not is_kept(doc_id)]
     changed = [doc_id for doc_id in wanted if stored.get(doc_id) != wanted[doc_id]]
     if stale:
         collection.delete(ids=stale)
     if changed:
         collection.upsert(ids=changed, documents=[wanted[doc_id] for doc_id in changed])
+    if stored_session != SESSION_ID:
+        collection.modify(metadata={"session": SESSION_ID})
+    return not unreadable
 
 
 # Load RAG docs, one page load at a time: two at once could mix old and new documents.
@@ -384,8 +413,8 @@ with sync["lock"]:
     file_state = rag_file_state()
     if sync["state"] != file_state:
         sync["state"] = None
-        load_rag_documents()
-        sync["state"] = file_state
+        if load_rag_documents():
+            sync["state"] = file_state
 
 
 def retrieve_context(query: str, n_results: int = 5) -> str:

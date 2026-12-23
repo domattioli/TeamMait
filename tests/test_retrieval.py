@@ -1,6 +1,8 @@
 """What the app looks up in its document store and sends to the model."""
 
+import builtins
 import json
+import os
 import threading
 from unittest.mock import MagicMock
 
@@ -216,3 +218,109 @@ def test_file_changed_during_the_update_is_picked_up_by_the_next_load(
     monkeypatch.setattr(Collection, "upsert", real_upsert)
     at.run()
     assert stored_documents() == {"ref_0": "[Line 1] Therapist: Only this is left."}
+
+
+FORM = "Rate whether the therapist asked for a distress number."
+
+
+def write_form(app_dir, text):
+    from docx import Document
+
+    form = Document()
+    form.add_paragraph(text)
+    form.save(app_dir / "doc" / "RAG" / "supporting_documents" / "form.docx")
+
+
+@pytest.fixture
+def unreadable(monkeypatch):
+    """Names of files that cannot be opened now, as when too many files are open."""
+    names = set()
+    real_open = builtins.open
+
+    def open_unless_unreadable(file, *args, **kwargs):
+        if isinstance(file, (str, os.PathLike)) and os.path.basename(file) in names:
+            raise OSError(24, "Too many open files", str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", open_unless_unreadable)
+    return names
+
+
+@pytest.mark.parametrize("name", ["116_P8_metadata.json", "form.docx"])
+def test_file_that_cannot_be_read_for_a_moment_stays_in_the_store(
+    make_app, app_dir, fake_turns, unreadable, caplog, name
+):
+    write_metadata(app_dir, "116_P8", "glassblower")
+    write_form(app_dir, FORM)
+    at = make_app().run()
+    before = stored_documents()
+
+    write_metadata(app_dir, "116_P8", "lighthouse keeper")
+    write_form(app_dir, "Rate the pace.")
+    write_transcript(app_dir, fake_turns[:3])
+    unreadable.add(name)
+    caplog.clear()
+    at.run()
+    assert not at.exception
+    assert stored_documents()[f"supp_{name}"] == before[f"supp_{name}"]
+    [message] = [r.getMessage() for r in caplog.records if name in r.getMessage()]
+    assert str(app_dir) not in message and "doc/RAG" not in message
+
+    # The file itself does not change again. The next load reads it all the same.
+    unreadable.clear()
+    at.run()
+    after = stored_documents()
+    assert "lighthouse keeper" in after["supp_116_P8_metadata.json"]
+    assert after["supp_form.docx"] == "Rate the pace."
+    assert len(after) == 5
+
+
+@pytest.mark.parametrize(
+    "broken",
+    ["", '{"full_conversation": ["Therapist: x"', '{"turns": []}', '{"full_conversation": "x"}', "[]"],
+    ids=["empty", "cut-off", "no-conversation", "not-a-list", "not-an-object"],
+)
+@pytest.mark.parametrize("restart", [True, False], ids=["after-restart", "while-running"])
+def test_broken_transcript_does_not_empty_the_store(
+    make_app, app_dir, fake_turns, caplog, broken, restart
+):
+    path = app_dir / "doc" / "RAG" / "116_P8_conversation.json"
+    at = make_app().run()
+    path.write_text(broken, encoding="utf-8")
+    if restart:
+        at = make_app()
+    caplog.clear()
+    at.run()
+    assert len(stored_documents()) == len(fake_turns)
+    assert "116_P8_conversation.json" in caplog.text
+
+
+@pytest.mark.parametrize("restart", [True, False], ids=["after-restart", "while-running"])
+def test_broken_transcript_of_a_new_session_does_not_keep_the_old_client(
+    make_app, app_dir, restart
+):
+    at = make_app().run()
+    home = app_dir / "Home.py"
+    source = home.read_text(encoding="utf-8")
+    home.write_text(source.replace('"116_P8"', '"281_P10"'), encoding="utf-8")
+    (app_dir / "doc/RAG/281_P10_conversation.json").write_text('{"turns": []}', encoding="utf-8")
+    if restart:
+        at = make_app()
+    at.run()
+    assert stored_documents() == {}
+
+
+def test_folder_that_cannot_be_listed_does_not_empty_the_store(make_app, app_dir, monkeypatch):
+    write_metadata(app_dir, "116_P8", "glassblower")
+    write_form(app_dir, FORM)
+    at = make_app().run()
+    before = stored_documents()
+
+    def too_many_open_files(*args, **kwargs):
+        raise OSError(24, "Too many open files")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", too_many_open_files)
+        patch.setattr(os, "listdir", too_many_open_files)
+        at.run()
+    assert stored_documents() == before
