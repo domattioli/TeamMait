@@ -22,6 +22,7 @@ def test_repeats_of_the_last_question_are_recognised():
         ("What did the therapist do in line 3?", "What did the therapist do in line 7?"),
         ("What did the therapist do in line 3?", "What did the therapist do in line 31?"),
         ("Summarise what happened in lines 3-7", "Summarise what happened in lines 3-9"),
+        ("What did the therapist do in lines 1-2?", "What did the therapist do in line 12?"),
         ("What did the therapist do in this line?", "What did the therapist do in this line 7?"),
     ],
 )
