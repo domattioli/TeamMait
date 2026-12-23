@@ -122,11 +122,17 @@ def load_valid_users():
     """Load valid users from Streamlit secrets"""
     try:
         users = st.secrets.get("credentials", {}).get("users", [])
-        if not users:
-            return []
-        return users
     except Exception:
-        return []
+        users = None
+    if isinstance(users, list) and all(isinstance(user, dict) for user in users):
+        return users
+    # Tell the app owner the expected shape, never the value: it may hold passwords.
+    print(
+        "Login is not possible: the users in the secrets are malformed. "
+        'Expected: [credentials] users = [{ username = "...", password = "..." }]',
+        file=sys.stderr,
+    )
+    return []
 
 
 def validate_login(username, password):
