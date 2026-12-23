@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,21 @@ class SessionManager:
         user_dir = cls.STORAGE_DIR / username
         user_dir.mkdir(parents=True, exist_ok=True)
         return user_dir
+
+    @staticmethod
+    def _write_json(path: Path, data: Dict) -> None:
+        """Replace a file in one step, so a failed or interrupted save keeps the old one."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # A unique name keeps two simultaneous saves out of each other's file.
+        temp_path = path.with_name(f".{uuid4().hex}.tmp")
+        try:
+            with open(temp_path, "x") as f:
+                json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, path)
+        finally:
+            temp_path.unlink(missing_ok=True)
 
     @classmethod
     def create_session(cls, username: str, session_id: str) -> Dict:
@@ -89,12 +105,10 @@ class SessionManager:
     @classmethod
     def save_session_metadata(cls, username: str, session_id: str, metadata: Dict) -> bool:
         """Save session metadata."""
-        user_dir = cls._ensure_dir(username)
-        metadata_path = user_dir / f"{session_id}_metadata.json"
+        metadata_path = cls.STORAGE_DIR / username / f"{session_id}_metadata.json"
 
         try:
-            with open(metadata_path, "w") as f:
-                json.dump(metadata, f, indent=2)
+            cls._write_json(metadata_path, metadata)
             return True
         except Exception as e:
             logger.error(f"Failed to save session metadata: {e}")
@@ -119,12 +133,10 @@ class SessionManager:
     @classmethod
     def save_conversations(cls, username: str, session_id: str, conversations: Dict) -> bool:
         """Save conversation history."""
-        user_dir = cls._ensure_dir(username)
-        conversations_path = user_dir / f"{session_id}_conversations.json"
+        conversations_path = cls.STORAGE_DIR / username / f"{session_id}_conversations.json"
 
         try:
-            with open(conversations_path, "w") as f:
-                json.dump(conversations, f, indent=2)
+            cls._write_json(conversations_path, conversations)
             return True
         except Exception as e:
             logger.error(f"Failed to save conversations: {e}")
