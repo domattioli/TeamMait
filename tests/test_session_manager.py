@@ -452,6 +452,31 @@ def test_timed_out_session_is_marked_once_and_stays_over(store, clock):
     assert SessionManager.load_conversations("ada", "s1") == FIRST
 
 
+def test_timeout_is_saved_where_an_open_file_cannot_be_replaced(store, clock, monkeypatch):
+    # Windows refuses to replace a file that is still open. This imitates it.
+    SessionManager.create_session("ada", "s1")
+    clock.time += timedelta(hours=25)
+    path = store / "ada" / "s1_metadata.json"
+    opened = []
+    real_replace = os.replace
+
+    def recording_open(*args, **kwargs):
+        opened.append(open(*args, **kwargs))
+        return opened[-1]
+
+    def windows_replace(source, target):
+        if any(not f.closed and str(f.name) == str(target) for f in opened):
+            raise PermissionError(errno.EACCES, "Access is denied")
+        real_replace(source, target)
+
+    monkeypatch.setattr(session_manager, "open", recording_open, raising=False)
+    monkeypatch.setattr(os, "replace", windows_replace)
+    assert SessionManager.load_session_metadata("ada", "s1") is None
+
+    assert len(opened) == 2
+    assert json.loads(path.read_text())["status"] == "timeout"
+
+
 def test_completed_session_is_still_recorded_as_completed_a_day_later(store, clock):
     metadata = SessionManager.create_session("ada", "s1")
     SessionManager.save_session_metadata("ada", "s1", {**metadata, "status": "completed"})

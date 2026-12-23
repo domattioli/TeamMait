@@ -126,18 +126,19 @@ class SessionManager:
         try:
             with open(metadata_path, "r") as f:
                 metadata = json.load(f)
-                
-                # Check if session has timed out
-                last_activity = datetime.fromisoformat(metadata["last_activity"])
-                age = datetime.now() - last_activity
-                
-                if age > timedelta(hours=cls.SESSION_TIMEOUT_HOURS):
-                    if metadata.get("status") == "active":
-                        metadata["status"] = "timeout"
-                        cls.save_session_metadata(username, session_id, metadata)
-                    return None
-                
-                return metadata
+
+            # Check if session has timed out
+            last_activity = datetime.fromisoformat(metadata["last_activity"])
+            age = datetime.now() - last_activity
+
+            if age > timedelta(hours=cls.SESSION_TIMEOUT_HOURS):
+                if metadata.get("status") == "active":
+                    metadata["status"] = "timeout"
+                    # The file is closed by now: Windows cannot replace an open one.
+                    cls.save_session_metadata(username, session_id, metadata)
+                return None
+
+            return metadata
         except Exception as e:
             logger.error(f"Failed to load session metadata: {e}")
             return None
