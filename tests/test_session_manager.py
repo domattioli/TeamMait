@@ -104,3 +104,54 @@ def test_text_in_any_language_survives_and_is_stored_as_ascii(store):
 
     assert SessionManager.load_conversations("ada", "s1") == conversation
     assert (store / "ada" / "s1_conversations.json").read_bytes().isascii()
+
+
+# ---------- Creating ----------
+def test_new_session_starts_active_and_empty(store):
+    metadata = SessionManager.create_session("ada", "s1")
+
+    assert SessionManager.session_exists("ada", "s1")
+    assert SessionManager.load_session_metadata("ada", "s1") == metadata
+    assert SessionManager.load_conversations("ada", "s1") == {"messages": []}
+
+
+def test_creating_an_existing_session_is_refused_and_changes_nothing(store):
+    metadata = SessionManager.create_session("ada", "s1")
+    SessionManager.save_conversations("ada", "s1", FIRST)
+
+    with pytest.raises(FileExistsError):
+        SessionManager.create_session("ada", "s1")
+
+    assert SessionManager.load_conversations("ada", "s1") == FIRST
+    assert SessionManager.load_session_metadata("ada", "s1") == metadata
+
+
+@pytest.mark.parametrize("lost_file", ["metadata", "conversations"])
+def test_creating_over_a_half_lost_session_is_refused_and_changes_nothing(store, lost_file):
+    SessionManager.create_session("ada", "s1")
+    SessionManager.save_conversations("ada", "s1", FIRST)
+    (store / "ada" / f"s1_{lost_file}.json").unlink()
+    before = {name: (store / name).read_bytes() for name in files_in(store)}
+
+    with pytest.raises(FileExistsError):
+        SessionManager.create_session("ada", "s1")
+
+    assert {name: (store / name).read_bytes() for name in files_in(store)} == before
+
+
+def test_failed_create_can_be_tried_again(store, monkeypatch):
+    real_dump = json.dump
+
+    def disk_full_on_metadata(data, f, **kwargs):
+        if "session_id" in data:
+            raise OSError("No space left on device")
+        real_dump(data, f, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "dump", disk_full_on_metadata)
+        with pytest.raises(OSError, match="No space left"):
+            SessionManager.create_session("ada", "s1")
+
+    assert files_in(store) == []
+    SessionManager.create_session("ada", "s1")
+    assert SessionManager.session_exists("ada", "s1")

@@ -44,7 +44,10 @@ class SessionManager:
 
     @classmethod
     def create_session(cls, username: str, session_id: str) -> Dict:
-        """Create and initialize a new session."""
+        """Create and initialize a new session.
+
+        Raises FileExistsError if this user already has a session with this id.
+        """
         metadata = {
             "session_id": session_id,
             "username": username,
@@ -55,21 +58,22 @@ class SessionManager:
 
         user_dir = cls._ensure_dir(username)
         metadata_path = user_dir / f"{session_id}_metadata.json"
-        
-        try:
-            with open(metadata_path, "w") as f:
-                json.dump(metadata, f, indent=2)
-        except Exception as e:
-            logger.error(f"Failed to create session metadata: {e}")
-            raise
-
-        # Initialize conversation storage
         conversations_path = user_dir / f"{session_id}_conversations.json"
+
+        created = []
         try:
-            with open(conversations_path, "w") as f:
-                json.dump({"messages": []}, f, indent=2)
+            for path, data in (
+                (conversations_path, {"messages": []}),
+                (metadata_path, metadata),
+            ):
+                # Mode "x" refuses to open a file that already exists.
+                with open(path, "x") as f:
+                    created.append(path)
+                    json.dump(data, f, indent=2)
         except Exception as e:
-            logger.error(f"Failed to create conversations file: {e}")
+            logger.error(f"Failed to create session files: {e}")
+            for path in created:
+                path.unlink()
             raise
 
         logger.info(f"Created session {session_id} for user {username}")
