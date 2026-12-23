@@ -461,6 +461,9 @@ def test_timed_out_session_is_marked_once_and_stays_over(store, clock):
     assert (path.stat().st_ino, path.stat().st_mtime_ns) == file_id
     assert SessionManager.load_conversations("ada", "s1") == FIRST
 
+    with pytest.raises(FileExistsError):
+        SessionManager.create_session("ada", "s1")
+
 
 def test_timeout_is_saved_where_an_open_file_cannot_be_replaced(store, clock, monkeypatch):
     # Windows refuses to replace a file that is still open. This imitates it.

@@ -82,7 +82,8 @@ class SessionManager:
     def create_session(cls, username: str, session_id: str) -> Dict:
         """Create and initialize a new session.
 
-        Raises FileExistsError if this user already has a session with this id.
+        Raises FileExistsError if this user already has a session with this id, also
+        when that session timed out and session_exists() is False. Use a new id then.
         """
         metadata = {
             "session_id": session_id,
