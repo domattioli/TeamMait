@@ -11,6 +11,7 @@ from textwrap import dedent
 from urllib.parse import quote
 import os
 import sys
+import threading
 import glob
 
 # ---------- SQLite shim for Chroma ----------
@@ -318,10 +319,14 @@ def rag_file_state():
     return SESSION_ID, sorted((p, os.path.getsize(p), os.path.getmtime(p)) for p in paths)
 
 
-# Only the latest state is cached: going back to an earlier one must update the store again.
-@st.cache_resource(show_spinner=False, max_entries=1)
-def load_rag_documents(file_state):
-    """Load RAG documents from doc/RAG folder. Runs again when file_state changes."""
+@st.cache_resource(show_spinner=False)
+def rag_sync():
+    """Shared by all page loads: a lock, and the file state the store was last updated to."""
+    return {"lock": threading.Lock(), "state": None}
+
+
+def load_rag_documents():
+    """Bring the document store in line with the doc/RAG folder."""
     _, collection = initialize_chroma()
     doc_folder = "doc/RAG"
     supporting_folder = os.path.join(doc_folder, "supporting_documents")
@@ -370,12 +375,17 @@ def load_rag_documents(file_state):
         collection.delete(ids=stale)
     if changed:
         collection.upsert(ids=changed, documents=[wanted[doc_id] for doc_id in changed])
-    
-    return documents
 
 
-# Load RAG docs
-rag_documents = load_rag_documents(rag_file_state())
+# Load RAG docs, one page load at a time: two at once could mix old and new documents.
+sync = rag_sync()
+with sync["lock"]:
+    # Taken before the files are read, so a change from here on leads to another update.
+    file_state = rag_file_state()
+    if sync["state"] != file_state:
+        sync["state"] = None
+        load_rag_documents()
+        sync["state"] = file_state
 
 
 def retrieve_context(query: str, n_results: int = 5) -> str:

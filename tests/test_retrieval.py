@@ -1,8 +1,11 @@
 """What the app looks up in its document store and sends to the model."""
 
 import json
+import threading
+from unittest.mock import MagicMock
 
 import pytest
+from streamlit.testing.v1 import AppTest
 
 
 def ask(at, question):
@@ -149,3 +152,67 @@ def test_file_added_and_removed_while_running_leaves_the_store(make_app, app_dir
     (app_dir / "doc/RAG/supporting_documents/116_P8_metadata.json").unlink()
     at.run()
     assert len(stored_documents()) == len(fake_turns)
+
+
+def test_page_loads_at_the_same_time_leave_the_newest_transcript(
+    make_app, app_dir, fake_turns, monkeypatch
+):
+    """The file changes while a first page load is still embedding its older text."""
+    import streamlit as st
+    from chromadb.utils import embedding_functions
+    from streamlit.runtime import Runtime
+    from streamlit.testing.v1 import app_test
+
+    # AppTest removes the runtime and the secrets when a run ends. Keep them for the other run.
+    monkeypatch.setattr(st, "secrets", st.secrets)
+    monkeypatch.setattr(Runtime, "_instance", MagicMock(spec=Runtime))
+    monkeypatch.setattr(app_test, "Runtime", type("UnusedRuntime", (), {}))
+    embedding, may_finish = threading.Event(), threading.Event()
+    base = embedding_functions.SentenceTransformerEmbeddingFunction
+
+    class Slow(base):
+        def __call__(self, input):
+            if any("wet" in text for text in input):
+                embedding.set()
+                assert may_finish.wait(timeout=20)
+            return super().__call__(input)
+
+    monkeypatch.setattr(embedding_functions, "SentenceTransformerEmbeddingFunction", Slow)
+    first = make_app()
+    second = AppTest.from_file(str(app_dir / "Home.py"), default_timeout=30)
+    for key, value in first.secrets.items():
+        second.secrets[key] = value
+    second.session_state["username"] = "ada"
+    second.session_state["user_info"] = {"username": "ada"}
+
+    loads = [threading.Thread(target=at.run) for at in (first, second)]
+    loads[0].start()
+    assert embedding.wait(timeout=20)
+    write_transcript(app_dir, ["Therapist: Only this is left."])
+    loads[1].start()
+    loads[1].join(timeout=1.5)
+    may_finish.set()
+    for load in loads:
+        load.join(timeout=30)
+
+    assert not first.exception and not second.exception
+    assert stored_documents() == {"ref_0": "[Line 1] Therapist: Only this is left."}
+
+
+def test_file_changed_during_the_update_is_picked_up_by_the_next_load(
+    make_app, app_dir, fake_turns, monkeypatch
+):
+    from chromadb.api.models.Collection import Collection
+
+    real_upsert = Collection.upsert
+
+    def upsert_while_file_changes(self, *args, **kwargs):
+        write_transcript(app_dir, ["Therapist: Only this is left."])
+        return real_upsert(self, *args, **kwargs)
+
+    monkeypatch.setattr(Collection, "upsert", upsert_while_file_changes)
+    at = make_app().run()
+    assert len(stored_documents()) == len(fake_turns)
+    monkeypatch.setattr(Collection, "upsert", real_upsert)
+    at.run()
+    assert stored_documents() == {"ref_0": "[Line 1] Therapist: Only this is left."}
