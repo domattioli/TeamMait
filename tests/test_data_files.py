@@ -30,13 +30,20 @@ def file_name(path):
     return path.name
 
 
+def shown_transcript():
+    """Path of the transcript the app shows, from SESSION_ID in Home.py."""
+    source = (ROOT / "Home.py").read_text(encoding="utf-8")
+    [session] = re.findall(r'^SESSION_ID = "([^"]+)"$', source, flags=re.MULTILINE)
+    return RAG / f"{session}_conversation.json"
+
+
 def test_transcript_shown_by_the_app_is_tracked():
-    assert "116_P8_conversation.json" in map(file_name, TRANSCRIPTS)
+    assert shown_transcript() in TRANSCRIPTS
 
 
 @pytest.mark.parametrize("path", TRANSCRIPTS, ids=file_name)
 def test_every_turn_has_a_known_speaker_and_text(path):
-    # The sidebar shows any turn that does not start with "Client:" as the therapist's.
+    # The sidebar shows a turn that names neither speaker without a speaker label.
     turns = read_json(path)["full_conversation"]
     bad_lines = [
         n for n, turn in enumerate(turns, 1) if not re.match(r"(Therapist|Client): \S", turn)
@@ -79,9 +86,9 @@ def test_prompt_quotes_appear_at_their_cited_lines():
 
 
 def test_committed_vector_store_matches_the_displayed_transcript(tmp_path):
-    # The app seeds the store only when it is empty, so an edited transcript would leave
-    # the answers quoting the old text and the old line numbers.
-    turns = read_json(RAG / "116_P8_conversation.json")["full_conversation"]
+    # The app repairs an outdated store on its first page load. A committed store that is
+    # already right keeps line numbers correct even if that update fails.
+    turns = read_json(shown_transcript())["full_conversation"]
     expected = {f"ref_{i}": f"[Line {i + 1}] {turn}" for i, turn in enumerate(turns)}
     copy = shutil.copy(ROOT / "rag_store" / "chroma.sqlite3", tmp_path)
     with closing(sqlite3.connect(copy)) as db:
@@ -97,7 +104,7 @@ def test_committed_vector_store_matches_the_displayed_transcript(tmp_path):
 
 
 def test_supporting_documents_can_be_read():
-    # The app skips a supporting document it cannot read without telling anyone.
+    # The app leaves out a supporting document it cannot read and only writes a log line.
     from docx import Document
 
     unreadable = []

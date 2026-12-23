@@ -64,6 +64,8 @@ streamlit run Home.py
 
 The app will open at `http://localhost:8501`
 
+The first start downloads the embedding model `all-MiniLM-L6-v2` from huggingface.co, so it needs internet access and takes longer.
+
 ## Project Structure
 
 ```
@@ -98,13 +100,9 @@ TeamMait/
 
 Chats are not saved. A chat is lost when the browser session ends, for example when you reload the page.
 
-## Using Another Transcript
+## Adding New Transcripts
 
-The app reviews one transcript, and its file name is fixed in `Home.py`: `doc/RAG/116_P8_conversation.json`. A transcript saved under another name is ignored. To review another session:
-
-1. Stop the app.
-
-2. Replace the contents of `doc/RAG/116_P8_conversation.json`. Keep the file name and this structure:
+1. Create `doc/RAG/<session>_conversation.json` with the structure below, and set `SESSION_ID` in `Home.py` to `<session>`:
 ```json
 {
   "full_conversation": [
@@ -114,7 +112,7 @@ The app reviews one transcript, and its file name is fixed in `Home.py`: `doc/RA
 }
 ```
 
-3. Remove files about the previous session from `doc/RAG/supporting_documents/`. The app reads the `.json` and `.docx` files in this folder. Optionally add metadata for the new session:
+2. Optionally add metadata in `doc/RAG/supporting_documents/`, as `<session>_metadata.json`. Metadata of other sessions is ignored, but every `.docx` file in this folder is used for every session:
 ```json
 {
   "client_profile": { },
@@ -123,9 +121,9 @@ The app reviews one transcript, and its file name is fixed in `Home.py`: `doc/RA
 }
 ```
 
-4. Delete the `rag_store/` folder and start the app again. If you keep the folder, the sidebar shows the new transcript but the answers still use the old one.
+3. Reload the app. The vector database in `./rag_store/` follows the files: added, changed and removed documents are picked up on the next page load
 
-These files are tracked by Git. Do not commit or push a transcript that must stay private.
+Git does not ignore these files. Do not commit or push a transcript that must stay private.
 
 ## Research Background
 
