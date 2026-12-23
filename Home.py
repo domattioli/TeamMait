@@ -513,7 +513,7 @@ if prompt and prompt.strip():
         # Add user message, unless this repeats the unanswered question that is
         # already last in the chat
         last_msg = st.session_state.messages[-1]
-        if last_msg["role"] != "user" or last_msg["content"] != prompt:
+        if last_msg["role"] != "user" or last_msg["content"].strip() != prompt.strip():
             user_msg = {"role": "user", "content": prompt, "ts": now_ts()}
             st.session_state.messages.append(user_msg)
             

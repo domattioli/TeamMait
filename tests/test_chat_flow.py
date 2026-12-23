@@ -102,6 +102,24 @@ def test_unanswered_question_can_be_sent_again(make_app, fake_openai, failure):
     assert sent(fake_openai.requests[-1]) == [("user", QUESTION)]
 
 
+@pytest.mark.parametrize(
+    "first, retry",
+    [(QUESTION, f"  {QUESTION} "), (f"  {QUESTION} ", QUESTION)],
+    ids=["spaces in retry", "spaces in first try"],
+)
+def test_retry_with_surrounding_spaces_is_the_same_question(make_app, fake_openai, first, retry):
+    at = make_app().run()
+    good_reply = fake_openai.reply
+    fake_openai.reply = RuntimeError("boom")
+    ask(at, first)
+
+    fake_openai.reply = good_reply
+    ask(at, retry)
+    assert turns(at) == [("user", first), ("assistant", ANSWER)]
+    assert on_screen(at).count(first) == 1
+    assert sent(fake_openai.requests[-1]) == [("user", first)]
+
+
 @pytest.mark.parametrize("failure", FAILURES.values(), ids=FAILURES.keys())
 def test_failed_answer_is_not_sent_with_the_next_question(make_app, fake_openai, failure):
     at = make_app().run()
