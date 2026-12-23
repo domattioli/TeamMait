@@ -132,7 +132,8 @@ def validate_login(username, password):
     return False
 
 
-@st.dialog("Login", width="small")
+# Not dismissible: the page behind the dialog is empty, so closing it would leave no way to log in.
+@st.dialog("Login", width="small", dismissible=False)
 def get_user_details():
     st.markdown("### Welcome to TeamMait")
     st.markdown("Enter your credentials to continue, or use `demo`/`demo` for a demo.")
