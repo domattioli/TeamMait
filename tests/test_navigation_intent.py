@@ -24,6 +24,9 @@ from utils.input_parser import InputParser
         # Requests phrased as a question.
         "Can we move on?",
         "How do I move on?",
+        "why can't I move on?",
+        "where do I click to move on?",
+        "when can we move on?",
         "The client did well. Can we move on?",
         "What a session, let's move on",
     ],
@@ -48,6 +51,7 @@ def test_curly_apostrophe_reads_like_a_straight_one(text):
         "Is the client ready to proceed?",
         "Can you explain what the client says next?",
         "How can I complete this, and what should I do next?",
+        "What did the therapist say? He was ready to continue.",
     ],
 )
 def test_question_about_the_session_is_not_navigation(text):
@@ -65,6 +69,21 @@ def test_question_about_the_session_is_not_navigation(text):
     ],
 )
 def test_phrase_must_match_whole_words(text):
+    assert InputParser.detect_navigation_intent(text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I need help, I am ready to go",
+        "I wonder how to proceed, I am done",
+        "Please explain that before we continue, I am not ready",
+        "What can I do to proceed, I am ready",
+        "Tell me more before we go forward",
+        "Are we done or should we continue with the breathing?",
+    ],
+)
+def test_request_for_help_or_an_answer_is_not_navigation(text):
     assert InputParser.detect_navigation_intent(text) is False
 
 

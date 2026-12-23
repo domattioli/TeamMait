@@ -51,7 +51,13 @@ class InputParser:
         is_question = "?" in sentence or re.match(
             r"\s*(why|how|what (do|does|did|is|was))\b", sentence
         )
-        return bool(is_question and InputParser.SESSION_QUESTION_WORDS.search(sentence))
+        # "Why can't I move on?" is about the user, not about the session
+        about_user = re.search(r"\b(i|we)\b", sentence)
+        return bool(
+            is_question
+            and not about_user
+            and InputParser.SESSION_QUESTION_WORDS.search(sentence)
+        )
 
     @staticmethod
     def detect_navigation_intent(text: str) -> bool:
@@ -110,7 +116,8 @@ class InputParser:
             return False
         
         # Avoid triggering if user is clearly asking a question about observation
-        if "?" in cleaned_lower or "tell me" in cleaned_lower or "explain" in words:
+        # (in the full text, because questions about the session are gone from cleaned_lower)
+        if "?" in text or "tell me" in cleaned_lower or "explain" in words:
             return False
         
         return True
