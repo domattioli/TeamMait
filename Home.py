@@ -4,6 +4,7 @@ Main chat interface for clinicians to review and discuss therapy session transcr
 """
 
 import streamlit as st
+import html
 import json
 import uuid
 from datetime import datetime
@@ -467,9 +468,11 @@ with st.sidebar:
         if ref_conversation:
             for i, turn in enumerate(ref_conversation):
                 line_num = i + 1
-                is_client = turn.strip().startswith("Client:")
-                speaker = "Client:" if is_client else "Therapist:"
-                content = turn.replace(f"{speaker} ", "", 1).strip()
+                text = turn.strip()
+                # A turn that names neither speaker is shown without a speaker label.
+                speaker = next((s for s in ("Client:", "Therapist:") if text.startswith(s)), "")
+                is_client = speaker == "Client:"
+                content = html.escape(text[len(speaker):].strip(), quote=False)
                 
                 if is_client:
                     st.markdown(f"""
