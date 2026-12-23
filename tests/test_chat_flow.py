@@ -116,7 +116,7 @@ def test_retry_with_surrounding_spaces_is_the_same_question(make_app, fake_opena
     fake_openai.reply = good_reply
     ask(at, retry)
     assert turns(at) == [("user", first), ("assistant", ANSWER)]
-    assert on_screen(at).count(first) == 1
+    assert on_screen(at)[1:] == [QUESTION, ANSWER]
     assert sent(fake_openai.requests[-1]) == [("user", first)]
 
 
