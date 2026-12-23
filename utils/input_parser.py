@@ -137,29 +137,33 @@ class MessageBuffer:
         """
         Add message to buffer.
 
+        A near-duplicate is not kept: the next message is compared with the last
+        one that was accepted.
+
         Returns: (is_new, is_near_duplicate)
         - is_new: False if exact duplicate
-        - is_near_duplicate: True if >90% similar to last message
+        - is_near_duplicate: True if >90% similar to last message and all numbers
+          are the same ("line 3" and "line 7" are different questions)
         """
+        import re
         from difflib import SequenceMatcher
         
         msg_hash = hash(message.strip())
-        is_near_duplicate = False
 
         if msg_hash == self.last_message_hash:
             logger.warning("Exact duplicate message detected")
             return False, False
 
         # Check for near-duplicates (>90% similarity)
-        if self.last_message:
+        if self.last_message and re.findall(r"\d+", self.last_message) == re.findall(r"\d+", message):
             similarity = SequenceMatcher(None, self.last_message.lower(), message.lower()).ratio()
             if similarity > 0.9:
                 logger.warning(f"Near-duplicate detected: {similarity:.1%} similar")
-                is_near_duplicate = True
+                return True, True
 
         self.last_message = message
         self.last_message_hash = msg_hash
-        return True, is_near_duplicate
+        return True, False
 
     def clear(self):
         """Clear buffer."""
