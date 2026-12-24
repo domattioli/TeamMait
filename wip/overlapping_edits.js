@@ -1,0 +1,10 @@
+const {spawn,execFileSync}=require('child_process');const fs=require('fs');const [,,prof,file,port]=process.argv;const sl=ms=>new Promise(r=>setTimeout(r,ms));
+const w=t=>fs.writeFileSync(file,JSON.stringify({full_conversation:t}));
+const p=spawn('google-chrome',['--headless','--no-sandbox','--remote-debugging-port=9336','--user-data-dir='+prof,'about:blank'],{stdio:'ignore'});
+const open=()=>fetch('http://127.0.0.1:9336/json/new?http://localhost:'+port,{method:'PUT'});
+const dump=l=>console.log(l,execFileSync(process.env.PY,[process.env.DUMP]).toString().trim());
+(async()=>{await sl(4000);await open();await sl(10000);
+fs.rmSync('embedding',{force:true});w(Array.from({length:8},(_,i)=>'Client: old '+i));await open();
+for(let i=0;i<100&&!fs.existsSync('embedding');i++)await sl(50);
+w(['Client: new a','Client: new b','Client: new c']);await open();await sl(14000);dump('after both loads:');await open();await sl(7000);dump('after one more load:');
+p.kill();process.exit()})().catch(e=>{console.log('ERR',e.message);p.kill();process.exit(1)});
